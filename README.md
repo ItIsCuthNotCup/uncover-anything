@@ -47,7 +47,8 @@ curl -fsSL https://blood-lang.org/install.sh | sh
 
 ```powershell
 # Windows PowerShell
-irm https://blood-lang.org/install.ps1 | iex
+Invoke-WebRequest -Uri https://blood-lang.org/install.ps1 -OutFile "$env:TEMP\install-blood.ps1"
+& "$env:TEMP\install-blood.ps1"
 ```
 
 ### 2. Build & install `uncover` + the Agent Skill
