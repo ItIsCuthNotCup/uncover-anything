@@ -59,7 +59,8 @@ class TestDomainEnginesSmoke(unittest.TestCase):
                 out_bin = Path(td) / "cpp_cryptosolver"
                 p_cpp = run_uncover("decipher", "build-cpp", "--out", str(out_bin))
                 self.assertEqual(p_cpp.returncode, 0, p_cpp.stderr)
-                self.assertTrue(out_bin.is_file())
+                built = Path(json.loads(p_cpp.stdout)["binary"])
+                self.assertTrue(built.is_file(), f"Expected compiled binary at {built}")
 
     def test_lane_a_script_and_ledger_and_fragment_join(self) -> None:
         with tempfile.TemporaryDirectory() as td:

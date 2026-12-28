@@ -2456,13 +2456,18 @@ def cmd_build_cpp(argv: list[str]) -> int:
     if proc.returncode != 0:
         _json_print({"status": "COMPILE_FAILED", "compiler": compiler, "stderr": proc.stderr})
         return proc.returncode
+    actual_out = out
+    if not actual_out.is_file() and os.name == "nt":
+        exe_candidate = Path(str(out) + ".exe")
+        if exe_candidate.is_file():
+            actual_out = exe_candidate
     _json_print({
         "status": "COMPILED",
         "compiler": compiler,
         "compiler_version": ver[0] if ver else "unknown",
         "source": str(src),
-        "binary": str(out),
-        "size_bytes": out.stat().st_size,
+        "binary": str(actual_out),
+        "size_bytes": actual_out.stat().st_size if actual_out.is_file() else 0,
     })
     return 0
 
