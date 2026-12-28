@@ -1,0 +1,28 @@
+{
+  "skill": "uncover-anything",
+  "version": "3.0.0",
+  "should_trigger": [
+    "Can you check if this 13-character cipher is actually solvable or just below unicity?",
+    "Analyze this Sumerian ATF tablet and ground the vocabulary before translating.",
+    "Audit this Inca khipu knot dataset to see if the pendant cords sum to the top cord.",
+    "Check whether this Voynich-style symbol corpus carries real linguistic syntax or random noise.",
+    "Link these messy OCR-noisy historical CSV records and build a bi-temporal timeline of contradictions.",
+    "Run open-set stylometry on this disputed manuscript against external impostors.",
+    "Screen these invoice amounts with Benford's law while checking sample size validity.",
+    "Check this outdoor photo's shadow azimuth and EXIF metadata for timestamp consistency.",
+    "Audit this Hubble multi-epoch photometry JSON for vanishing stars using matched control positions.",
+    "Test whether this Ramanujan notebook identity holds to 80 digits and search for prior art.",
+    "Audit this claimed Riemann Hypothesis Lean 4 proof for sorry, admit, or custom axioms.",
+    "Verify whether this archival discovery claim is genuinely novel or already documented, and run ACH.",
+    "Run a hard publication gate on my draft historical dossier and manifest.",
+    "Check if these archive URLs are actually online before claiming the collection is offline."
+  ],
+  "should_not_trigger": [
+    "Fix a TypeScript hydration error in my Next.js navbar component.",
+    "Reverse engineer this macOS Electron app.asar and trace its IPC clipboard handler.",
+    "Decompile this stripped ARM64 ELF binary in Ghidra to inspect its socket protocol.",
+    "Write a Dockerfile and GitHub Actions workflow to deploy a FastAPI microservice.",
+    "Center this card grid using Tailwind CSS flexbox utilities.",
+    "Explain the difference between INNER JOIN and LEFT JOIN in PostgreSQL."
+  ]
+}

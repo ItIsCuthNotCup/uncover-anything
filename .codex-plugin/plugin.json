@@ -1,0 +1,39 @@
+{
+  "name": "uncover-anything",
+  "version": "3.0.0",
+  "description": "Evidence-first investigation, decipherment, forensics, scientific archive mining, and formal math verification using a zero-MCP Python stdlib CLI.",
+  "author": {
+    "name": "Jacob Cuthbertson",
+    "url": "https://github.com/ItIsCuthNotCup"
+  },
+  "homepage": "https://github.com/ItIsCuthNotCup/uncover-anything",
+  "repository": "https://github.com/ItIsCuthNotCup/uncover-anything",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "forensics",
+    "cryptanalysis",
+    "decipherment",
+    "research-integrity",
+    "lean4"
+  ],
+  "skills": "./.agents/skills",
+  "interface": {
+    "displayName": "Uncover Anything",
+    "shortDescription": "Evidence-first investigation & verification",
+    "longDescription": "Zero-MCP Python stdlib CLI and Agent Skill covering decipherment, cryptanalysis, entity linkage, forensics, scientific archive mining, experimental math, Lean 4 auditing, orthogonal ACH, and a hard v3.0 publication gate.",
+    "developerName": "Jacob Cuthbertson",
+    "category": "Research & Analysis",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/ItIsCuthNotCup/uncover-anything",
+    "defaultPrompt": [
+      "Use uncover-anything to check whether this short cipher is solvable or below unicity.",
+      "Use uncover-anything to verify this historical claim and run ACH plus the publication gate.",
+      "Use uncover-anything to audit this Lean 4 proof for sorry, admit, or custom axioms."
+    ]
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "case_title": "Ramanujan's Powerful-Numbers Formula (Second Notebook p. 324 & Lost Notebook p. 258)",
+  "proposition_scope": "technical_correctness",
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "Distinct powerful numbers P(x) target (zeta(3/2)/zeta(3) and zeta(2/3)/zeta(2)) with Ch. 7 Ex. 3 rounding on c1 and a 1.98% secondary-term discrepancy numerically matching (zeta(4/3)-6)/zeta(2)",
+      "role": "primary",
+      "axis": "technical_correctness"
+    },
+    {
+      "id": "H2",
+      "label": "With-multiplicity pairs A(x) target (zeta(3/2) and zeta(2/3)) with arbitrary calculation errors on both constants",
+      "role": "alternative",
+      "axis": "technical_correctness"
+    },
+    {
+      "id": "H3_NULL",
+      "label": "Coincidental numerical agreement or unrelated/arbitrary digits",
+      "role": "null",
+      "axis": "technical_correctness"
+    },
+    {
+      "id": "H4_HOAX",
+      "label": "Editorial forgery, hoax, or transcription corruption in printed Springer editions",
+      "role": "deception",
+      "axis": "technical_correctness"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "description": "Narosa Lost Notebook p. 258 (Add. Ms. a.94^18(8)) lists example sequence 1, 4, 8, 9, 16, 25, 27, 32, 36... and writes sqrt(4.723034 x) - cbrt(3.10227 x) + O(x^{1/6+eps}).",
+      "root_source_id": "TRINITY_CAMB_ADD_MS_A94_18",
+      "credibility": 0.98,
+      "ratings": {"H1": "CC", "H2": "I", "H3_NULL": "I", "H4_HOAX": "II"}
+    },
+    {
+      "id": "E2",
+      "description": "Direct visual inspection of Ramanujan's handwritten Second Notebook p. 324 (TIFR 1957 Vol. II, PDF p. 328) reads 'No of the form P^2 Q^3 = 2.1732542 sqrt(z) - 1.458455 cbrt(z) = sqrt(4.723034 z) - cbrt(3.10227 z)' with NO O(x^{1/5}) or other error term, matching Berndt (1994, p. 73) and confirming identical constants across two independent Ramanujan manuscripts.",
+      "root_source_id": "MADRAS_RAMANUJAN_NB2",
+      "credibility": 0.98,
+      "ratings": {"H1": "CC", "H2": "I", "H3_NULL": "I", "H4_HOAX": "II"}
+    },
+    {
+      "id": "E3",
+      "description": "Ramanujan's own Second Notebook Ch. 7 Ex. 3 (Berndt Part I, 1985, p. 165) lists zeta(3/2) = 2.6123752; dividing by exact zeta(3) gives 2.1732541888..., rounding to 2.1732542 (err 1.12e-8).",
+      "root_source_id": "MADRAS_RAMANUJAN_NB2",
+      "credibility": 0.95,
+      "ratings": {"H1": "CC", "H2": "II", "H3_NULL": "II", "H4_HOAX": "I"}
+    },
+    {
+      "id": "E4",
+      "description": "110-digit Decimal Euler-Maclaurin computation (independently cross-checked via Borwein alternating-eta) and 37,200-form null uniqueness scan show (zeta(4/3)-6)/zeta(2) = -1.458454960531 (err 3.95e-8; cube -3.102266 -> -3.10227) is the sole hit within 1e-5 (and 1e-6). Note: internal mental sign-flip mechanism remains inferred, not directly observed.",
+      "root_source_id": "COMP_VERIFY_SCRIPT",
+      "credibility": 0.99,
+      "ratings": {"H1": "C", "H2": "I", "H3_NULL": "II", "H4_HOAX": "N"}
+    },
+    {
+      "id": "E5",
+      "description": "Exact enumeration of P(x) and A(x) from x=50 to x=10^10 matches OEIS A118896 / A001694 [4,14,54,185,619,2027,6553,21044,67231,214122]. At 10^10, A(x) exceeds P(x) by +19.55% (+41,852 duplicates), while Ramanujan's formula overshoots P(x) by +61.27 (P-Est = -61.27) vs predicted sign-flip overshoot +63.55 (P-Est drift = -63.55).",
+      "root_source_id": "OEIS_A001694",
+      "credibility": 0.99,
+      "ratings": {"H1": "CC", "H2": "II", "H3_NULL": "II", "H4_HOAX": "N"}
+    },
+    {
+      "id": "E6",
+      "description": "Visual inspection of Andrews & Berndt (2013, p. 411) confirms radical bars are printed properly in Eq. (21.2.13) (pdftotext artifact stripped them); both 1994 p. 73 and 2013 p. 411 print -3.6009377 (= -zeta(4/3) truncated) for zeta(2/3) (= -2.4475807, 47.12% off).",
+      "root_source_id": "SPRINGER_NB4_AND_LN4",
+      "credibility": 0.97,
+      "ratings": {"H1": "N", "H2": "N", "H3_NULL": "N", "H4_HOAX": "I"}
+    }
+  ],
+  "key_assumptions": [
+    "Narosa 1988 facsimile (Trinity College Add. Ms. a.94^18(8), undated partial manuscript) faithfully reproduces Ramanujan's handwritten p. 258.",
+    "TIFR 1957 Vol. II facsimile (PDF p. 328, SHA-256 0218bb31...) faithfully reproduces Ramanujan's handwritten Second Notebook p. 324 (ca. 1903-1914).",
+    "Exact mathematical constants computed to 110 digits via Euler-Maclaurin (deltas <= 1.56e-100) and independently cross-checked via Borwein alternating-eta accurately represent Riemann zeta values.",
+    "H1's technical validity is evaluated independently from whether this reconciliation has prior-art publication (novelty is strictly gated separately as NOVELTY_UNVERIFIED)."
+  ]
+}

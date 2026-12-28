@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" role="img" aria-label="Uncover Anything 5-Stage Evidence-First Architecture">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#132238"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .title { font: 700 26px system-ui, -apple-system, Segoe UI, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 13px system-ui, -apple-system, Segoe UI, sans-serif; fill: #94a3b8; }
+      .badge { font: 700 10px ui-monospace, SFMono-Regular, monospace; fill: #38bdf8; letter-spacing: 0.08em; }
+      .box-title { font: 700 13px system-ui, -apple-system, Segoe UI, sans-serif; fill: #f1f5f9; }
+      .box-body { font: 400 11px system-ui, -apple-system, Segoe UI, sans-serif; fill: #cbd5e1; }
+      .lane { font: 600 10.5px ui-monospace, SFMono-Regular, monospace; fill: #e2e8f0; }
+      .foot { font: 500 11px ui-monospace, SFMono-Regular, monospace; fill: #94a3b8; }
+      .stop { font: 700 10px ui-monospace, SFMono-Regular, monospace; fill: #fda4af; }
+      .pass { font: 700 10px ui-monospace, SFMono-Regular, monospace; fill: #6ee7b7; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="420" rx="16" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1120" height="5" rx="3" fill="url(#accent)"/>
+
+  <!-- Header -->
+  <text x="40" y="48" class="title">UNCOVER ANYTHING</text>
+  <text x="305" y="48" class="badge">v3.0  ·  ZERO MCP  ·  PURE PYTHON STDLIB</text>
+  <text x="40" y="70" class="sub">Research system, not a discovery marketing system — every claim anchored to SHA-256 evidence, controls, and an enforced publication gate.</text>
+
+  <!-- Stage 0: Route -->
+  <rect x="34" y="102" width="150" height="156" rx="10" fill="#17253a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="48" y="124" class="badge">ROUTER</text>
+  <text x="48" y="145" class="box-title">uncover route</text>
+  <text x="48" y="167" class="box-body">Magic bytes, schema,</text>
+  <text x="48" y="183" class="box-body">URL, or cipher string</text>
+  <text x="48" y="207" class="box-body">→ picks exact lane,</text>
+  <text x="48" y="223" class="box-body">first move &amp; guide</text>
+  <text x="48" y="244" class="foot">14 engines + C++20</text>
+
+  <line x1="184" y1="180" x2="206" y2="180" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 1: Ingest -->
+  <rect x="208" y="102" width="144" height="156" rx="10" fill="#17253a" stroke="#64748b" stroke-width="1.2"/>
+  <text x="222" y="124" class="badge">STAGE 1</text>
+  <text x="222" y="145" class="box-title">Ingest &amp; Hash</text>
+  <text x="222" y="167" class="box-body">SHA-256 custody</text>
+  <text x="222" y="183" class="box-body">W3C PROV-O log</text>
+  <text x="222" y="199" class="box-body">7 source types</text>
+  <text x="222" y="215" class="box-body">1 physical root ID</text>
+  <text x="222" y="244" class="foot">M15 quarantine</text>
+
+  <line x1="352" y1="180" x2="374" y2="180" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2: Feasibility Gate -->
+  <rect x="376" y="102" width="152" height="156" rx="10" fill="#1f1b2e" stroke="#f43f5e" stroke-width="1.5"/>
+  <text x="390" y="124" class="badge" fill="#fb7185">STAGE 2 · GATE</text>
+  <text x="390" y="145" class="box-title">Feasibility Gate</text>
+  <text x="390" y="167" class="box-body">Shannon unicity U</text>
+  <text x="390" y="183" class="box-body">Shuffled-null M06</text>
+  <text x="390" y="199" class="box-body">Layout &amp; MI M07-09</text>
+  <text x="390" y="215" class="box-body">Gelb Types 0–III</text>
+  <text x="390" y="244" class="stop">STOP BELOW UNICITY</text>
+
+  <line x1="528" y1="180" x2="550" y2="180" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3: 6 Domain Lanes -->
+  <rect x="552" y="96" width="188" height="168" rx="10" fill="#17253a" stroke="#818cf8" stroke-width="1.5"/>
+  <text x="566" y="118" class="badge" fill="#a5b4fc">STAGE 3 · 6 LANES</text>
+  <rect x="564" y="126" width="164" height="20" rx="4" fill="#1e293b"/>
+  <text x="572" y="140" class="lane">A · Scripts &amp; Ciphers</text>
+  <rect x="564" y="150" width="164" height="20" rx="4" fill="#1e293b"/>
+  <text x="572" y="164" class="lane">B · Entity / Bi-Temp</text>
+  <rect x="564" y="174" width="164" height="20" rx="4" fill="#1e293b"/>
+  <text x="572" y="188" class="lane">C · Forensics &amp; Media</text>
+  <rect x="564" y="198" width="164" height="20" rx="4" fill="#1e293b"/>
+  <text x="572" y="212" class="lane">D · Science Archives</text>
+  <rect x="564" y="222" width="164" height="20" rx="4" fill="#1e293b"/>
+  <text x="572" y="236" class="lane">E · Math &amp; Lean 4</text>
+  <text x="566" y="256" class="foot">controls + null + seed</text>
+
+  <line x1="740" y1="180" x2="762" y2="180" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4: Integrity -->
+  <rect x="764" y="102" width="152" height="156" rx="10" fill="#17253a" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="778" y="124" class="badge" fill="#fbbf24">STAGE 4</text>
+  <text x="778" y="145" class="box-title">Integrity &amp; Prior Art</text>
+  <text x="778" y="167" class="box-body">Live archive checks</text>
+  <text x="778" y="183" class="box-body">6-vector prior art</text>
+  <text x="778" y="199" class="box-body">11-field claim registry</text>
+  <text x="778" y="215" class="box-body">9 adversarial Qs</text>
+  <text x="778" y="244" class="foot" fill="#fcd34d">NOVELTY_UNVERIFIED</text>
+
+  <line x1="916" y1="180" x2="938" y2="180" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5: ACH & Publication Gate -->
+  <rect x="940" y="102" width="146" height="156" rx="10" fill="#102926" stroke="#34d399" stroke-width="1.8"/>
+  <text x="954" y="124" class="badge" fill="#34d399">STAGE 5 · GATE</text>
+  <text x="954" y="145" class="box-title">ACH &amp; Pub Gate</text>
+  <text x="954" y="167" class="box-body">Orthogonal ICD 203</text>
+  <text x="954" y="183" class="box-body">NULL + HOAX req.</text>
+  <text x="954" y="199" class="box-body">Blind holdout &amp; Láng</text>
+  <text x="954" y="215" class="box-body">M16 peer-verifier</text>
+  <text x="954" y="244" class="pass">ELIGIBLE | BLOCKED</text>
+
+  <!-- Bottom Retention Layer -->
+  <rect x="34" y="294" width="1052" height="90" rx="10" fill="#0f172a" stroke="#334155" stroke-width="1.4"/>
+  <text x="54" y="320" class="badge" fill="#94a3b8">PERSISTENT CASE WORKSPACE  ·  --case ./case --summary</text>
+  <rect x="54" y="334" width="320" height="34" rx="6" fill="#1e293b"/>
+  <text x="68" y="355" class="lane">evidence_ledger.ndjson  (EVID-NNN + SHA-256)</text>
+  <rect x="394" y="334" width="318" height="34" rx="6" fill="#1e293b"/>
+  <text x="408" y="355" class="lane">unknowns.json  (UNK-NNN · paywalls · gaps)</text>
+  <rect x="732" y="334" width="334" height="34" rx="6" fill="#1e293b"/>
+  <text x="746" y="355" class="lane">evidence verify / inspect / export bundle</text>
+
+  <!-- Vertical connectors -->
+  <line x1="280" y1="258" x2="280" y2="294" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <line x1="452" y1="258" x2="452" y2="294" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <line x1="646" y1="264" x2="646" y2="294" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <line x1="840" y1="258" x2="840" y2="294" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <line x1="1013" y1="258" x2="1013" y2="294" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/>
+</svg>

@@ -1,0 +1,647 @@
+{
+  "case_id": "RAMANUJAN_POWERFUL_NUMBERS_2026_12",
+  "case_title": "Forensic & Mathematical Analysis of Ramanujan's Powerful-Numbers Formula (Second Notebook p. 324 & Lost Notebook p. 258)",
+  "analysis_date": "2026-12-27",
+  "declared_novelty_classification": "NOVELTY_UNVERIFIED",
+  "novelty_classification": "NOVELTY_UNVERIFIED",
+  "executive_summary_confidence": "high",
+  "overall_report_confidence": "moderate",
+  "numerical_originality_probability": null,
+  "originality_probability_statistical_basis": "none_declared_strict_qualitative_novelty_unverified",
+  "what_is_claimed_new": "Candidate reconciliation identifying Ramanujan's constants sqrt(4.723034) and cbrt(3.10227) (Second Notebook p. 324: 2.1732542 and -1.458455) as the distinct powerful-numbers asymptotic zeta(3/2)/zeta(3) and zeta(2/3)/zeta(2), linking 2.1732542 to Ch. 7 Ex. 3 (2.6123752), identifying -1.458455 as a unique match to (zeta(4/3)-6)/zeta(2), and documenting the 19-year -3.6009377 = -zeta(4/3) editorial typo and 2013 cross-volume Entry 20 misattribution.",
+  "novelty_evidence_summary": "Zero open-web hits were returned across Google, arXiv, OEIS A001694/A118896/A090699, MathOverflow, Math.SE, GitHub XiangCHEN-dvi/Ramanujan-Dataset (rln_p4_ch21.py still repeats Berndt's incorrect multiplicity formula), Bruce Berndt's live UIUC profile (math.illinois.edu/directory/profile/berndt), and 2018/2021 Wayback snapshots of faculty.math.illinois.edu/~berndt/. Original handwritten Second Notebook p. 324 (TIFR 1957 Vol. II, PDF p. 328) has now been downloaded, hashed, and visually inspected. However, paywalled Lost Notebook Part V Ch. 18 (2018) and print-only Notebooks Part V (1998) remain unread; originality is strictly capped at NOVELTY_UNVERIFIED.",
+  "unresolved_novelty_uncertainties": [
+    "Ramanujan's Lost Notebook, Part V (Springer, 2018), Ch. 18 ('Commentary on and Corrections to the First Four Volumes') is paywalled and unaudited.",
+    "Ramanujan's Notebooks, Part V (Springer, 1998) print-only commentary on Part IV p. 73 was not inspected."
+  ],
+  "independent_external_verification": false,
+  "external_scholarly_recognition": {
+    "recognized": false,
+    "detail": "No external peer review or journal publication yet; internal Python checks, ACH matrices, and automated audits are not external scholarly certifications."
+  },
+  "claim_registry": [
+    {
+      "claim_id": "CLM-01",
+      "is_central_claim": true,
+      "epistemic_type": "observed",
+      "exact_assertion": "Ramanujan's Lost Notebook p. 258 formula targets distinct powerful numbers P(x) with leading constant zeta(3/2)/zeta(3) = 2.17325431251955..., whose square rounds to 4.723034.",
+      "original_source": "NAROSA_LN_P258 (Add. Ms. a.94^18(8), IIIF v3 canvas 257)",
+      "supporting_sources": [
+        "NAROSA_LN_P258",
+        "TIFR_NB2_P324_1957",
+        "SPRINGER_NB4_1994",
+        "OEIS_A001694"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "Both original handwritten facsimiles (Narosa p. 258 & TIFR Vol. II p. 324) + OEIS A118896/A001694 match (3 independent roots)",
+      "evidence_quality": "primary_archival_verified",
+      "verification_status": "verified",
+      "confidence_justification": "Visual check of Narosa p. 258 matches example list 1,4,8,9,16,25,27,32,36 and radical sqrt(4.723034x); exact computation confirms (zeta(3/2)/zeta(3))^2 = 4.72303431.",
+      "remaining_uncertainty": "None on manuscript wording; both original handwritten scans directly inspected.",
+      "permitted_publication_wording": "Ramanujan's formula matches the distinct powerful-numbers asymptotic zeta(3/2)/zeta(3) x^{1/2} + zeta(2/3)/zeta(2) x^{1/3} rather than multiplicity-weighted pairs A(x)."
+    },
+    {
+      "claim_id": "CLM-02",
+      "is_central_claim": false,
+      "epistemic_type": "observed",
+      "exact_assertion": "Dividing Ramanujan's own Ch. 7 Ex. 3 value zeta(3/2) = 2.6123752 by exact zeta(3) gives 2.1732541888..., rounding to NB2 p. 324's printed 2.1732542 (abs err 1.12e-8).",
+      "original_source": "SPRINGER_NB1_1985 (p. 165, Ch. 7 Ex. 3)",
+      "supporting_sources": [
+        "SPRINGER_NB1_1985",
+        "SPRINGER_NB4_1994"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "NB1 and NB4 both derive from Madras Second Notebook (1 physical root); checked numerically by pure-Python Decimal.",
+      "evidence_quality": "corroborated_secondary",
+      "verification_status": "verified",
+      "confidence_justification": "Visually verified 2.6123752 on NB1_p164_166-175.png and 2.1732542 on NB4_p72_75-042.png; exact division reproduces all 8 digits.",
+      "remaining_uncertainty": "Alternative rounding directly from true zeta(3/2)/zeta(3) = 2.17325431 cannot be excluded from a single last digit.",
+      "permitted_publication_wording": "Ramanujan's 2.1732542 is consistent with dividing his own Ch. 7 Ex. 3 value 2.6123752 by zeta(3) (residual 1.12e-8)."
+    },
+    {
+      "claim_id": "CLM-03",
+      "is_central_claim": true,
+      "epistemic_type": "observed",
+      "exact_assertion": "Ramanujan's secondary constant -1.458455 (cubed: -3.10227) deviates from true zeta(2/3)/zeta(2) = -1.48795066 by 1.98% and matches (zeta(4/3)-6)/zeta(2) = -1.458454960531 to 3.95e-8 (sole hit in 37,200 tested forms within 1e-5).",
+      "original_source": "NAROSA_LN_P258",
+      "supporting_sources": [
+        "NAROSA_LN_P258",
+        "SPRINGER_NB4_1994"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "Manuscript scan + NB2 quote (2 distinct manuscripts), evaluated via pure-Python 110-digit null scan.",
+      "evidence_quality": "primary_archival_verified",
+      "verification_status": "verified",
+      "confidence_justification": "Pure numerical identity verified at 110-digit precision; 37,200-expression scan yields 1 hit within 1e-5 and 1e-6.",
+      "remaining_uncertainty": "Bonferroni-adjusted p = 0.0372 over unit interval at 1e-6 rounding; exact historical derivation path is not attested by surviving scratch sheets.",
+      "permitted_publication_wording": "Numerically, -1.458455 matches (zeta(4/3) - 6)/zeta(2) to 3.95e-8 and is the unique hit among 37,200 tested forms."
+    },
+    {
+      "claim_id": "CLM-03B",
+      "is_central_claim": false,
+      "epistemic_type": "inferred",
+      "exact_assertion": "Ramanujan may have arrived at zeta(4/3) - 6 by substituting s - 1 = -1/3 in the pole term and +(1/3) in the regular Laurent sum of his own Ch. 7 Entry 13.",
+      "original_source": "SPRINGER_NB1_1985 (p. 164, Ch. 7 Entry 13)",
+      "supporting_sources": [
+        "SPRINGER_NB1_1985"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "Single internal notebook correlation; no surviving scratch calculation sheet exists.",
+      "evidence_quality": "circumstantial_inferred",
+      "verification_status": "partially_verified",
+      "confidence_justification": "Entry 13 eq. (13.3) prints 4 series coefficients (A0..A3), giving -1.45845594 (rounds to -1.458456, 1 digit off from -1.458455); adding rounded true A4 = +0.0001 (true +0.00009689..., distinct from Ex. 1 denominator n^4 coeff) gives -1.45845519 (exact A4 + Ramanujan A0..A3: -1.45845522), rounding to -1.458455. Ch. 7 Ex. 6 (pp. 165-166) confirms minor hand-arithmetic slips in his zeta(2/3), zeta(4/3) table.",
+      "remaining_uncertainty": "No scratch sheet survives to prove this exact mental sign-flip occurred; alternative arithmetic routes remain possible.",
+      "permitted_publication_wording": "A plausible \u2014 though unverified \u2014 mechanism is evaluating Ch. 7 Entry 13 with s - 1 = -1/3 in the pole term and +(1/3) in the regular sum."
+    },
+    {
+      "claim_id": "CLM-04",
+      "is_central_claim": false,
+      "epistemic_type": "observed",
+      "exact_assertion": "Both Berndt (1994, p. 73) and Andrews & Berndt (2013, p. 411) print -3.6009377 for zeta(2/3), matching -zeta(4/3) = -3.600937750459 truncated to 7 decimals (47.12% error from true zeta(2/3) = -2.447580736234).",
+      "original_source": "SPRINGER_NB4_1994 (p. 73)",
+      "supporting_sources": [
+        "SPRINGER_NB4_1994",
+        "SPRINGER_LN4_2013"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "Directly observed in both printed PDF scans and verified computationally.",
+      "evidence_quality": "corroborated_secondary",
+      "verification_status": "verified",
+      "confidence_justification": "Visually verified pixel-for-pixel in NB4_p72_75-042.png and LN4_p411-419.png.",
+      "remaining_uncertainty": "Does not establish whether the original error arose from Mathematica input, index swap, or typesetting.",
+      "permitted_publication_wording": "Both 1994 p. 73 and 2013 p. 411 print -3.6009377 for zeta(2/3), matching -zeta(4/3) truncated to 7 decimal places (47.12% off)."
+    },
+    {
+      "claim_id": "CLM-05",
+      "is_central_claim": false,
+      "epistemic_type": "observed",
+      "exact_assertion": "Andrews & Berndt (2013, p. 411, Eq. 21.2.13) printed the radical bars properly (raw pdftotext dropped them), and inadvertently attributed Berndt's 1994 Entry 20 rewrite (including O(x^{1/5}) and -3.6009377) back to Ramanujan's Second Notebook p. 324.",
+      "original_source": "SPRINGER_LN4_2013 (p. 411)",
+      "supporting_sources": [
+        "SPRINGER_LN4_2013",
+        "SPRINGER_NB4_1994",
+        "TIFR_NB2_P324_1957"
+      ],
+      "contradictory_sources": [],
+      "source_independence": "Directly inspected rendered page PNGs of both editions.",
+      "evidence_quality": "corroborated_secondary",
+      "verification_status": "verified",
+      "confidence_justification": "Visually confirmed vincula in LN4_p411-419.png and confirmed NO O(x^{1/5}) or other error term on TIFR_Vol2_p324_crop.png.",
+      "remaining_uncertainty": "Applies to the inspected Springer PDF editions; later printings remain unchecked.",
+      "permitted_publication_wording": "Andrews & Berndt (2013, p. 411) printed the radical bars properly but appeared to attribute Berndt's 1994 Entry 20 rewrite back to Second Notebook p. 324."
+    },
+    {
+      "claim_id": "CLM-06",
+      "is_central_claim": false,
+      "epistemic_type": "inferred",
+      "exact_assertion": "Originality status of the complete reconciliation is strictly NOVELTY_UNVERIFIED because paywalled Lost Notebook Part V Ch. 18 (2018) and print Notebooks Part V (1998) remain unread.",
+      "original_source": "PRIOR_ART_OPEN_WEB_AUDIT_2026_12_27",
+      "supporting_sources": [],
+      "contradictory_sources": [],
+      "source_independence": "Open-web search only; key paywalled and print errata remain unread.",
+      "evidence_quality": "unverified_speculative",
+      "verification_status": "unverified",
+      "confidence_justification": "Zero hits across open web, OEIS, GitHub Ramanujan-Dataset, and Berndt UIUC/Wayback pages, but Part V Ch. 18 (2018) and Notebooks Part V (1998) remain unread.",
+      "remaining_uncertainty": "Material print and paywalled volumes could already document part or all of this identification.",
+      "permitted_publication_wording": "Originality is strictly capped at NOVELTY_UNVERIFIED because paywalled Lost Notebook Part V Ch. 18 (2018) and print Notebooks Part V (1998) remain unaudited."
+    }
+  ],
+  "source_lineage": [
+    {
+      "source_id": "NAROSA_LN_P257",
+      "source_type": "digitized_reproduction",
+      "physical_collection_id": "TRINITY_CAMB_ADD_MS_A94_18",
+      "derived_from": [],
+      "counted_as_independent_corroboration": false
+    },
+    {
+      "source_id": "NAROSA_LN_P258",
+      "source_type": "digitized_reproduction",
+      "physical_collection_id": "TRINITY_CAMB_ADD_MS_A94_18",
+      "derived_from": [],
+      "counted_as_independent_corroboration": true
+    },
+    {
+      "source_id": "TIFR_NB2_P324_1957",
+      "source_type": "digitized_reproduction",
+      "physical_collection_id": "MADRAS_RAMANUJAN_NB2",
+      "derived_from": [],
+      "counted_as_independent_corroboration": true
+    },
+    {
+      "source_id": "SPRINGER_LN4_2013",
+      "source_type": "secondary_publication",
+      "physical_collection_id": "SPRINGER_LN_PART_IV_2013",
+      "derived_from": [
+        "TRINITY_CAMB_ADD_MS_A94_18",
+        "SPRINGER_NB4_1994"
+      ],
+      "counted_as_independent_corroboration": false
+    },
+    {
+      "source_id": "SPRINGER_NB4_1994",
+      "source_type": "secondary_publication",
+      "physical_collection_id": "SPRINGER_NB_PART_IV_1994",
+      "derived_from": [
+        "MADRAS_RAMANUJAN_NB2"
+      ],
+      "counted_as_independent_corroboration": false
+    },
+    {
+      "source_id": "SPRINGER_NB1_1985",
+      "source_type": "secondary_publication",
+      "physical_collection_id": "SPRINGER_NB_PART_I_1985",
+      "derived_from": [
+        "MADRAS_RAMANUJAN_NB2"
+      ],
+      "counted_as_independent_corroboration": false
+    },
+    {
+      "source_id": "COMP_VERIFY_SCRIPT",
+      "source_type": "internal_research_output",
+      "physical_collection_id": "REPRODUCIBLE_COMPUTATION_2026_12_27",
+      "derived_from": [],
+      "counted_as_independent_corroboration": false
+    },
+    {
+      "source_id": "OEIS_A001694",
+      "source_type": "institutional_catalogue",
+      "physical_collection_id": "OEIS_FOUNDATION",
+      "derived_from": [],
+      "counted_as_independent_corroboration": true
+    }
+  ],
+  "claimed_independent_source_groups": [
+    {
+      "group_id": "G_LN_MS",
+      "source_ids": [
+        "NAROSA_LN_P258",
+        "SPRINGER_LN4_2013"
+      ],
+      "claimed_independent_count": 1
+    },
+    {
+      "group_id": "G_NB2_MS",
+      "source_ids": [
+        "TIFR_NB2_P324_1957",
+        "SPRINGER_NB4_1994",
+        "SPRINGER_NB1_1985"
+      ],
+      "claimed_independent_count": 1
+    },
+    {
+      "group_id": "G_OEIS",
+      "source_ids": [
+        "OEIS_A001694"
+      ],
+      "claimed_independent_count": 1
+    }
+  ],
+  "originality_dimensions": {
+    "archival_material": {
+      "status": "previously_published",
+      "is_claimed_new": false,
+      "evidence_basis": "Lost Notebook p. 258 published by Narosa (1988); Second Notebook p. 324 published by TIFR (1957) and quoted by Berndt (1994)."
+    },
+    "published_historical_information": {
+      "status": "previously_published",
+      "is_claimed_new": false,
+      "evidence_basis": "Bateman & Grosswald (1958) powerful-numbers theorem and OEIS A001694 counts are standard published literature."
+    },
+    "historical_interpretation": {
+      "status": "unverified",
+      "is_claimed_new": true,
+      "evidence_basis": "Reconciliation of Ramanujan's constants with distinct powerful numbers and Ch. 7 Ex. 3 / Entry 13 returned zero open-web hits; Lost Notebook Part V Ch. 18 unread."
+    },
+    "previously_undocumented_relationships": {
+      "status": "unverified",
+      "is_claimed_new": true,
+      "evidence_basis": "Numeric match (zeta(4/3)-6)/zeta(2) and 19-year -3.6009377 = -zeta(4/3) editorial typo returned zero open-web hits; print errata unread."
+    },
+    "independent_rediscovery": {
+      "status": "unverified",
+      "is_claimed_new": false,
+      "evidence_basis": "Cannot distinguish independent rediscovery from first documentation without reading Part V Ch. 18 and Berndt errata."
+    },
+    "new_corroborating_evidence": {
+      "status": "unverified",
+      "is_claimed_new": true,
+      "evidence_basis": "110-digit Decimal checks and exact enumeration to 10^10 quantitatively confirm the match; private print errata unaudited."
+    }
+  },
+  "six_axis_assessment": {
+    "authenticity": {
+      "status": "verified",
+      "evidence_basis": "Narosa Lost Notebook p. 258 facsimile (Trinity College Add. Ms. a.94^18(8)) independently matches Berndt (1994) quotation of Second Notebook p. 324.",
+      "confidence": "high"
+    },
+    "technical_correctness": {
+      "status": "verified",
+      "evidence_basis": "Euler product, Bateman-Grosswald asymptotic, 110-digit constants, 37,200-form null scan, and exact counts to 10^10 all verified (exit 0).",
+      "confidence": "high"
+    },
+    "historical_accuracy": {
+      "status": "verified",
+      "evidence_basis": "Visual inspection verified BOTH original handwritten facsimiles (Narosa p. 258 & TIFR 1957 Vol. II p. 324) plus printed NB1, NB4, and LN4.",
+      "confidence": "high"
+    },
+    "novelty": {
+      "status": "unverified",
+      "evidence_basis": "Strictly capped at NOVELTY_UNVERIFIED due to paywalled Lost Notebook Part V Ch. 18 (2018) and print-only Notebooks Part V (1998).",
+      "confidence": "low"
+    },
+    "independent_discovery": {
+      "status": "unverified",
+      "evidence_basis": "Derived independently from primary scans and pure Python math in this session; priority against unread print errata is unverified.",
+      "confidence": "low"
+    },
+    "historical_significance": {
+      "status": "moderate",
+      "evidence_basis": "Shows Ramanujan likely stated the distinct powerful-numbers asymptotic (with O(x^{1/6+eps})) decades before Bateman-Grosswald (1958), and documents a 19-year editorial typo.",
+      "confidence": "moderate"
+    }
+  },
+  "prior_art_audit": {
+    "vectors": {
+      "original_publication_records": {
+        "actually_queried": true,
+        "status": "complete",
+        "notes": "Directly inspected TIFR 1957 Vol. II p. 324 (PDF p. 328), Narosa pp. 257-258, Berndt NB1 (1985), Berndt NB4 (1994), and Andrews & Berndt LN4 (2013).",
+        "retrieval_date": "2026-12-27"
+      },
+      "contributor_profiles_and_ledgers": {
+        "actually_queried": true,
+        "status": "searched_no_hit",
+        "notes": "Checked Bruce Berndt's live UIUC profile (math.illinois.edu/directory/profile/berndt) and 2018/2021 Wayback snapshots of faculty.math.illinois.edu/~berndt/; no public errata PDF for Notebooks Part IV or Lost Notebook Part IV (only spiritcorrections.pdf).",
+        "retrieval_date": "2026-12-27"
+      },
+      "publication_dates_and_revision_histories": {
+        "actually_queried": true,
+        "status": "incomplete",
+        "notes": "Tracked 1985 (NB1), 1988 (Narosa), 1994 (NB4), 2013 (LN4); 2018 LN Part V Ch. 18 paywalled.",
+        "retrieval_date": "2026-12-27"
+      },
+      "related_scholarly_publications": {
+        "actually_queried": true,
+        "status": "searched_no_hit",
+        "notes": "Open-web searches across Google, arXiv, MathOverflow, Math.SE, OEIS A001694/A118896/A090699 (updated through 2025-2026, zero mention of Ramanujan), and GitHub XiangCHEN-dvi/Ramanujan-Dataset (rln_p4_ch21.py still repeats Berndt's incorrect formula) returned zero hits; excluded LN p. 343 Pisot units due to Sept 2026 Zenodo prior art.",
+        "retrieval_date": "2026-12-27"
+      },
+      "alternative_names_languages_spellings_and_ids": {
+        "actually_queried": true,
+        "status": "searched_no_hit",
+        "notes": "Queried '4.723034', '3.10227', '2.1732542', '1.458455', '3.6009377', '21.2.13', 'we have no alternative explanation', 'zeta(3/2)/zeta(3)' Ramanujan.",
+        "retrieval_date": "2026-12-27"
+      },
+      "references_within_related_publications": {
+        "actually_queried": true,
+        "status": "partial",
+        "notes": "Checked Berndt NB4 pp. 74-75 citations (Bateman & Grosswald 1958, Richert, Landau, Hansen & Patrick); print-only Notebooks Part V not checked.",
+        "retrieval_date": "2026-12-27"
+      }
+    },
+    "documented_prior_attributions": [
+      {
+        "author": "P. T. Bateman and E. Grosswald",
+        "work": "On a theorem of Erd\u0151s and Szekeres, Illinois J. Math. 2, 88-98",
+        "year": 1958,
+        "notes": "Standard published proof of P(x) asymptotic."
+      },
+      {
+        "author": "Solomon W. Golomb",
+        "work": "Powerful numbers, Amer. Math. Monthly 77, 848-855",
+        "year": 1970,
+        "notes": "Powerful numbers naming and elementary O(x^{1/6}) error term."
+      },
+      {
+        "author": "Bruce C. Berndt",
+        "work": "Ramanujan's Notebooks, Part IV, p. 73",
+        "year": 1994,
+        "notes": "Verified equality 2.1732542 sqrt(z) - 1.458455 cbrt(z) = sqrt(4.723034z) - cbrt(3.10227z)."
+      }
+    ],
+    "material_research_gaps": [
+      "Ramanujan's Lost Notebook, Part V (Springer, 2018), Ch. 18 (paywalled).",
+      "Ramanujan's Notebooks, Part V (Springer, 1998) print-only commentary."
+    ],
+    "failed_or_inaccessible_searches": [
+      "imsc.res.in/~rao/ (HTTP 403)",
+      "archive.org/details/notebooksofsrini0001vari (access-restricted-item: true; Vol. II retrieved instead from rexresearch1.com)",
+      "Lost Notebook Part V mirrors ebin.pub (timeout) and vdoc.pub (parked)",
+      "scispace.com Bateman-Grosswald 1958 PDF (HTTP 403)"
+    ],
+    "api_truncation_or_pagination_gaps": [],
+    "absence_of_search_results_treated_as_proof": false,
+    "open_catalogue_status_only": false
+  },
+  "archive_accessibility_checks": [
+    {
+      "archive_name": "Narosa Lost Notebook IIIF v3 (p. 257-258)",
+      "checked_url": "https://iiif.archive.org/iiif/RamanujanLostNotebook",
+      "retrieval_status": "success",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "TIFR 1957 Second Notebook Vol. II (rexresearch1 mirror)",
+      "checked_url": "https://rexresearch1.com/RamanujanMathLibrary/NotebooksSriRamanujanVol2Ramanujan.pdf",
+      "retrieval_status": "success",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "Berndt UIUC Directory & Wayback (2018/2021)",
+      "checked_url": "https://math.illinois.edu/directory/profile/berndt",
+      "retrieval_status": "success",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "OEIS A001694 / A118896 / A090699 JSON API",
+      "checked_url": "https://oeis.org/search?q=id:A001694&fmt=json",
+      "retrieval_status": "success",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "GitHub Ramanujan-Dataset (ISSUES.md & rln_p4_ch21.py)",
+      "checked_url": "https://github.com/XiangCHEN-dvi/Ramanujan-Dataset",
+      "retrieval_status": "success",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "IMSc Ramanujan Archive",
+      "checked_url": "https://www.imsc.res.in/~rao/",
+      "retrieval_status": "http_error",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    },
+    {
+      "archive_name": "Lost Notebook Part V (Springer 2018 Ch. 18)",
+      "checked_url": "https://link.springer.com/book/10.1007/978-3-319-77834-1",
+      "retrieval_status": "paywalled",
+      "retrieval_date": "2026-12-27",
+      "treated_as_negative_result": false
+    }
+  ],
+  "adversarial_review": {
+    "questions": {
+      "invalidation_evidence": {
+        "status": "addressed",
+        "strongest_objection": "If an extant note by Ramanujan explicitly defined a^2 b^3 as pairs with multiplicity, H1 would fail \u2014 though the example list and 2.1732542 strongly oppose this.",
+        "resolution_status": "narrowed",
+        "resolution_evidence": "Narosa p. 258 example list 1,4,8,9,16,25,27,32,36 and 10^10 count checks show distinct powerful numbers.",
+        "visible_in_report_phrase": "NOVELTY_UNVERIFIED"
+      },
+      "already_documented_risk": {
+        "status": "addressed",
+        "strongest_objection": "Lost Notebook Part V (2018) Ch. 18 or Berndt's offline errata might already have caught the Bateman-Grosswald match or the -3.6009377 typo.",
+        "resolution_status": "unresolved",
+        "resolution_evidence": "Checked Berndt UIUC/Wayback, OEIS A001694/A118896/A090699, and GitHub Ramanujan-Dataset (0 hits); capped originality strictly at NOVELTY_UNVERIFIED due to unread Part V Ch. 18 (2018) and Notebooks Part V (1998).",
+        "visible_in_report_phrase": "remain unread"
+      },
+      "indexing_vs_novelty": {
+        "status": "addressed",
+        "strongest_objection": "Absence of Google hits does not prove nobody noticed the connection in a print journal or textbook errata sheet.",
+        "resolution_status": "unresolved",
+        "resolution_evidence": "Explicitly marked absence_of_search_results_treated_as_proof = false and kept NOVELTY_UNVERIFIED.",
+        "visible_in_report_phrase": "originality is strictly capped at `NOVELTY_UNVERIFIED`"
+      },
+      "inaccessible_material_assumptions": {
+        "status": "addressed",
+        "strongest_objection": "Paywalled Lost Notebook Part V Ch. 18 (2018) and print Notebooks Part V (1998) remain unread; earlier concern over TIFR 1957 Second Notebook p. 324 is now resolved.",
+        "resolution_status": "resolved",
+        "resolution_evidence": "Downloaded, hashed, and visually inspected TIFR_1957_Notebooks_Vol2.pdf PDF p. 328 (= Second Notebook p. 324); confirmed zero O(x^{1/5}) term.",
+        "visible_in_report_phrase": "TIFR 1957 Vol. II, PDF p. 328"
+      },
+      "planned_vs_completed_event": {
+        "status": "addressed",
+        "strongest_objection": "Could O(x^{1/6+eps}) represent an unproved guess rather than a completed proof by Ramanujan?",
+        "resolution_status": "narrowed",
+        "resolution_evidence": "Wording strictly states Ramanujan 'stated' / 'wrote' O(x^{1/6+eps}) without claiming a surviving proof.",
+        "visible_in_report_phrase": "unverified"
+      },
+      "source_independence_challenge": {
+        "status": "addressed",
+        "strongest_objection": "NB1, NB4, and LN4 are not three independent manuscript witnesses; they collapse to two root manuscripts (Second Notebook and Lost Notebook).",
+        "resolution_status": "resolved",
+        "resolution_evidence": "source_lineage collapses SPRINGER_LN4_2013 to TRINITY_CAMB_ADD_MS_A94_18 and SPRINGER_NB1_1985 + SPRINGER_NB4_1994 to MADRAS_RAMANUJAN_NB2.",
+        "visible_in_report_phrase": "Second Notebook p. 324"
+      },
+      "less_sensational_explanation": {
+        "status": "addressed",
+        "strongest_objection": "The Ch. 7 Entry 13 sign-flip mental pathway is plausible, not proven; Bonferroni p = 0.0372 over 37,200 forms leaves a ~3.7% chance of a rounding-level coincidence on c2.",
+        "resolution_status": "narrowed",
+        "resolution_evidence": "Explicitly separated verified numerical match from unverified causal mechanism in Executive Summary and Section 5.2.",
+        "visible_in_report_phrase": "A plausible \u2014 *though unverified* \u2014 mechanism"
+      },
+      "skeptical_historian_first_challenge": {
+        "status": "addressed",
+        "strongest_objection": "Did you actually inspect the printed PDF pages, or did pdftotext mislead you about radical bars?",
+        "resolution_status": "resolved",
+        "resolution_evidence": "Direct visual inspection of LN4_p411-419.png corrected the earlier pdftotext hypothesis; Exhibit 1 displays the actual printed radical bars.",
+        "visible_in_report_phrase": "printed the radical bars properly"
+      },
+      "single_source_withdrawal_impact": {
+        "status": "addressed",
+        "strongest_objection": "If Berndt's 1994 p. 73 quote were withdrawn, would the core result fail?",
+        "resolution_status": "resolved",
+        "resolution_evidence": "Narosa Lost Notebook p. 258 (Add. Ms. a.94^18(8)) independently preserves sqrt(4.723034x) - cbrt(3.10227x) + O(x^{1/6+eps}) and the distinct example list.",
+        "visible_in_report_phrase": "Trinity College, Cambridge, `Add. Ms. a.94\u00b9\u2078(8)`"
+      }
+    }
+  },
+  "historical_fact_checks": [
+    {
+      "fact": "Narosa Lost Notebook p. 258 prints (iii) No of the form a^2 b^3 such as 1,4,8,9,16,25,27,32,36... = sqrt(4.723034x) - cbrt(3.10227x) + O(x^{1/6+eps}).",
+      "verified": true,
+      "source": "NAROSA_LN_P258 (visual inspection)",
+      "authoritative_sources": [
+        "NAROSA_LN_P258 (visual inspection)"
+      ]
+    },
+    {
+      "fact": "Bateman & Grosswald (1958) published in Illinois J. Math. 2, 88-98.",
+      "verified": true,
+      "source": "Standard literature; cited in Berndt 1994 p. 75",
+      "authoritative_sources": [
+        "Standard literature; cited in Berndt 1994 p. 75"
+      ]
+    },
+    {
+      "fact": "Berndt (1994, p. 73) and Andrews & Berndt (2013, p. 411) both print -3.6009377 for zeta(2/3), matching -zeta(4/3) truncated.",
+      "verified": true,
+      "source": "NB4_p72_75-042.png & LN4_p411-419.png (visual inspection + 110-digit Decimal)",
+      "authoritative_sources": [
+        "NB4_p72_75-042.png & LN4_p411-419.png (visual inspection + 110-digit Decimal)"
+      ]
+    },
+    {
+      "fact": "Andrews & Berndt (2013, p. 411) printed the radical bars properly in Eq. (21.2.13).",
+      "verified": true,
+      "source": "LN4_p411-419.png (visual inspection)",
+      "authoritative_sources": [
+        "LN4_p411-419.png (visual inspection)"
+      ]
+    },
+    {
+      "fact": "Ramanujan's handwritten Second Notebook p. 324 (TIFR 1957 Vol. II, PDF p. 328) reads 'No of the form P^2 Q^3 = 2.1732542 sqrt(z) - 1.458455 cbrt(z) = sqrt(4.723034 z) - cbrt(3.10227 z)' with no O(x^{1/5}) or other error term.",
+      "verified": true,
+      "source": "TIFR_NB2_P324_1957 (visual inspection of TIFR 1957 Vol. II PDF p. 328 facsimile)",
+      "authoritative_sources": [
+        "TIFR_NB2_P324_1957 (visual inspection)"
+      ]
+    }
+  ],
+  "ach_case": {
+    "case_title": "Ramanujan's Powerful-Numbers Formula (Second Notebook p. 324 & Lost Notebook p. 258)",
+    "proposition_scope": "technical_correctness",
+    "hypotheses": [
+      {
+        "id": "H1",
+        "label": "Distinct powerful numbers P(x) target (zeta(3/2)/zeta(3) and zeta(2/3)/zeta(2)) with Ch. 7 Ex. 3 rounding on c1 and a 1.98% secondary-term discrepancy numerically matching (zeta(4/3)-6)/zeta(2)",
+        "role": "primary",
+        "axis": "technical_correctness"
+      },
+      {
+        "id": "H2",
+        "label": "With-multiplicity pairs A(x) target (zeta(3/2) and zeta(2/3)) with arbitrary calculation errors on both constants",
+        "role": "alternative",
+        "axis": "technical_correctness"
+      },
+      {
+        "id": "H3_NULL",
+        "label": "Coincidental numerical agreement or unrelated/arbitrary digits",
+        "role": "null",
+        "axis": "technical_correctness"
+      },
+      {
+        "id": "H4_HOAX",
+        "label": "Editorial forgery, hoax, or transcription corruption in printed Springer editions",
+        "role": "deception",
+        "axis": "technical_correctness"
+      }
+    ],
+    "evidence": [
+      {
+        "id": "E1",
+        "description": "Narosa Lost Notebook p. 258 (Add. Ms. a.94^18(8)) lists example sequence 1, 4, 8, 9, 16, 25, 27, 32, 36... and writes sqrt(4.723034 x) - cbrt(3.10227 x) + O(x^{1/6+eps}).",
+        "root_source_id": "TRINITY_CAMB_ADD_MS_A94_18",
+        "credibility": 0.98,
+        "ratings": {
+          "H1": "CC",
+          "H2": "I",
+          "H3_NULL": "I",
+          "H4_HOAX": "II"
+        }
+      },
+      {
+        "id": "E2",
+        "description": "Direct visual inspection of Ramanujan's handwritten Second Notebook p. 324 (TIFR 1957 Vol. II, PDF p. 328) reads 'No of the form P^2 Q^3 = 2.1732542 sqrt(z) - 1.458455 cbrt(z) = sqrt(4.723034 z) - cbrt(3.10227 z)' with NO O(x^{1/5}) or other error term, matching Berndt (1994, p. 73) and confirming identical constants across two independent Ramanujan manuscripts.",
+        "root_source_id": "MADRAS_RAMANUJAN_NB2",
+        "credibility": 0.98,
+        "ratings": {
+          "H1": "CC",
+          "H2": "I",
+          "H3_NULL": "I",
+          "H4_HOAX": "II"
+        }
+      },
+      {
+        "id": "E3",
+        "description": "Ramanujan's own Second Notebook Ch. 7 Ex. 3 (Berndt Part I, 1985, p. 165) lists zeta(3/2) = 2.6123752; dividing by exact zeta(3) gives 2.1732541888..., rounding to 2.1732542 (err 1.12e-8).",
+        "root_source_id": "MADRAS_RAMANUJAN_NB2",
+        "credibility": 0.95,
+        "ratings": {
+          "H1": "CC",
+          "H2": "II",
+          "H3_NULL": "II",
+          "H4_HOAX": "I"
+        }
+      },
+      {
+        "id": "E4",
+        "description": "110-digit Decimal Euler-Maclaurin computation (independently cross-checked via Borwein alternating-eta) and 37,200-form null uniqueness scan show (zeta(4/3)-6)/zeta(2) = -1.458454960531 (err 3.95e-8; cube -3.102266 -> -3.10227) is the sole hit within 1e-5 (and 1e-6). Note: internal mental sign-flip mechanism remains inferred, not directly observed.",
+        "root_source_id": "COMP_VERIFY_SCRIPT",
+        "credibility": 0.99,
+        "ratings": {
+          "H1": "C",
+          "H2": "I",
+          "H3_NULL": "II",
+          "H4_HOAX": "N"
+        }
+      },
+      {
+        "id": "E5",
+        "description": "Exact enumeration of P(x) and A(x) from x=50 to x=10^10 matches OEIS A118896 / A001694 [4,14,54,185,619,2027,6553,21044,67231,214122]. At 10^10, A(x) exceeds P(x) by +19.55% (+41,852 duplicates), while Ramanujan's formula overshoots P(x) by +61.27 (P-Est = -61.27) vs predicted sign-flip overshoot +63.55 (P-Est drift = -63.55).",
+        "root_source_id": "OEIS_A001694",
+        "credibility": 0.99,
+        "ratings": {
+          "H1": "CC",
+          "H2": "II",
+          "H3_NULL": "II",
+          "H4_HOAX": "N"
+        }
+      },
+      {
+        "id": "E6",
+        "description": "Visual inspection of Andrews & Berndt (2013, p. 411) confirms radical bars are printed properly in Eq. (21.2.13) (pdftotext artifact stripped them); both 1994 p. 73 and 2013 p. 411 print -3.6009377 (= -zeta(4/3) truncated) for zeta(2/3) (= -2.4475807, 47.12% off).",
+        "root_source_id": "SPRINGER_NB4_AND_LN4",
+        "credibility": 0.97,
+        "ratings": {
+          "H1": "N",
+          "H2": "N",
+          "H3_NULL": "N",
+          "H4_HOAX": "I"
+        }
+      }
+    ],
+    "key_assumptions": [
+      "Narosa 1988 facsimile (Trinity College Add. Ms. a.94^18(8), undated partial manuscript) faithfully reproduces Ramanujan's handwritten p. 258.",
+      "TIFR 1957 Vol. II facsimile (PDF p. 328, SHA-256 0218bb31...) faithfully reproduces Ramanujan's handwritten Second Notebook p. 324 (ca. 1903-1914).",
+      "Exact mathematical constants computed to 110 digits via Euler-Maclaurin (deltas <= 1.56e-100) and independently cross-checked via Borwein alternating-eta accurately represent Riemann zeta values.",
+      "H1's technical validity is evaluated independently from whether this reconciliation has prior-art publication (novelty is strictly gated separately as NOVELTY_UNVERIFIED)."
+    ]
+  }
+}

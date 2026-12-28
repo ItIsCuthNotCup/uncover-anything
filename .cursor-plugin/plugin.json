@@ -1,0 +1,21 @@
+{
+  "name": "uncover-anything",
+  "version": "3.0.0",
+  "description": "Evidence-first investigation, decipherment, forensics, scientific archive mining, and formal math verification using a zero-MCP Python stdlib CLI.",
+  "author": {
+    "name": "Jacob Cuthbertson",
+    "url": "https://github.com/ItIsCuthNotCup"
+  },
+  "homepage": "https://github.com/ItIsCuthNotCup/uncover-anything",
+  "repository": "https://github.com/ItIsCuthNotCup/uncover-anything",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "forensics",
+    "cryptanalysis",
+    "decipherment",
+    "research-integrity",
+    "lean4"
+  ],
+  "skills": ".agents/skills"
+}

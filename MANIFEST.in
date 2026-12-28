@@ -1,0 +1,3 @@
+graft .agents/skills/uncover-anything
+include LICENSE DISCLAIMER.md README.md
+global-exclude __pycache__ *.py[cod]

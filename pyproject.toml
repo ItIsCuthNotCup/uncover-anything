@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uncover-anything"
+version = "3.0.0"
+description = "Evidence-first investigation, decipherment, historical research integrity, forensics, scientific archive mining, and formal math verification CLI & Agent Skill."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "Jacob Cuthbertson" }]
+keywords = ["agent-skills", "forensics", "cryptanalysis", "decipherment", "research-integrity", "lean4", "ach"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = []
+
+[project.optional-dependencies]
+media = ["Pillow>=9.0"]
+
+[project.urls]
+Homepage = "https://github.com/ItIsCuthNotCup/uncover-anything"
+Repository = "https://github.com/ItIsCuthNotCup/uncover-anything"
+Issues = "https://github.com/ItIsCuthNotCup/uncover-anything/issues"
+
+[project.scripts]
+uncover = "uncover_anything.uncover:main"
+
+[tool.setuptools]
+packages = ["uncover_anything", "uncover_anything.engines"]
+
+[tool.setuptools.package-dir]
+uncover_anything = ".agents/skills/uncover-anything/scripts"
+"uncover_anything.engines" = ".agents/skills/uncover-anything/scripts/engines"
+
+[tool.setuptools.package-data]
+"uncover_anything.engines" = ["*.cpp"]
