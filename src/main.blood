@@ -1,0 +1,487 @@
+namespace uncover
+
+fn usage_text() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("uncover ${uncover.util.VERSION} — Universal evidence-first investigation workbench (pure Blood)\n\n")
+    b.push_str("Usage:\n")
+    b.push_str("  uncover [--case DIR] [--summary] [--max-bytes N] [--output FILE] <command> [args...]\n\n")
+    b.push_str("Core commands:\n")
+    b.push_str("  doctor              Inspect runtime, bundled wordlist, and host helpers\n")
+    b.push_str("  selftest            Run zero-network end-to-end self-verification\n")
+    b.push_str("  setup               Copy the uncover-anything skill into coding-agent directories\n")
+    b.push_str("  schema [CMD]        Print machine-readable JSON schema & example for a command\n")
+    b.push_str("  route --target X    Classify a file, directory, URL, or cipher and recommend next commands\n")
+    b.push_str("  init <case_dir>     Create an immutable case ledger directory (--title, --question)\n")
+    b.push_str("  status <case_dir>   Show ledger, sources, claims, and open unknowns\n")
+    b.push_str("  source add|list     Log/list primary sources in a case\n")
+    b.push_str("  claim add|list      Log/list claims in a case\n")
+    b.push_str("  unknown add|resolve|list  Track open research gaps\n")
+    b.push_str("  report-check        Audit a draft report against a case ledger\n")
+    b.push_str("  evidence list|inspect|verify|export <case_dir>  Verify SHA-256 chain of custody\n")
+    b.push_str("  scaffold-audit      Generate a starter publication_manifest.json from a case\n\n")
+    b.push_str("Artifact & network commands:\n")
+    b.push_str("  ingest --input P    Hash (SHA-256) and log PROV-O metadata for files or folders\n")
+    b.push_str("  inspect --input P   Zero-dep forensic inspection (PDF/DOCX/XLSX/PPTX/ZIP/SQLite/EML/HTML/HAR/JPEG/PNG)\n")
+    b.push_str("  check-archive       Check live HTTP accessibility (never treats failures as negative evidence)\n")
+    b.push_str("  search-prior-art    Query open scholarly/archive APIs (arXiv, Crossref, OpenAlex, IA, OEIS, Wayback)\n")
+    b.push_str("  check-github-repo   Audit full GitHub git tree (avoiding 1k /contents cap) + PR count\n")
+    b.push_str("  triage              Triage a viral/disputed claim + archive URL\n\n")
+    b.push_str("Domain groups (run `uncover schema <group> <subcmd>`):\n")
+    b.push_str("  gate                cipher | script | cross-modal\n")
+    b.push_str("  decipher            ground | fragment-join | visual-join | audit-ledger | verify-calendar |\n")
+    b.push_str("                      algebraic-crib | geometry-anomalies | initialism-bayes | calibrated-solve\n")
+    b.push_str("  graph               link | ingest | query-as-of | temporal-components | detect-contradictions\n")
+    b.push_str("  forensics           collate | csv-profile | benford | stylometry-attribute | stylometry-rolling |\n")
+    b.push_str("                      map-cluster | rossmo-cgt | graph-centrality | video-gravity | video-dual-drop |\n")
+    b.push_str("                      solar-chronolocate | material-dating | image-audit\n")
+    b.push_str("  science             fade-screen | control-positions | field-census | period-sweep | dust-energy-balance\n")
+    b.push_str("  math                eval | verify-identity | lll-relation | hunt-counterexample | audit-lean\n")
+    b.push_str("  integrity           source-lineage | claim-registry | originality-audit | adversarial-review | full-audit\n")
+    b.push_str("  adjudicate          ach | publication-gate | lang-tier | blind-holdout | mask-critique | claim-triage\n")
+    b.to_str() ?? "uncover"
+}
+
+fn check_tool_present(prog: str, flag: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: prog.clone(),
+        args: [flag.clone()],
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 3_000_000_000u64,
+    }
+    let r = try std.sys.Process.run_status(cmd)
+    match r {
+        .Ok(o) => match o.status {
+            .Code { code } => code == 0
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
+fn run_doctor(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let _ = argv
+    let wl = uncover.util.locate_wordlist()
+    let has_wl = wl is .Some(_)
+    let wl_path = wl ?? ""
+    let has_curl = check_tool_present("curl", "--version")
+    let has_blood = check_tool_present("blood", "--version")
+    let has_git = check_tool_present("git", "--version")
+    let self_p = match try std.sys.Process.self_path() {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":\"OK\",\"runtime\":\"Blood (native compiled binary)\",\"version\":")
+    uncover.util.push_json_str(mut b, uncover.util.VERSION)
+    b.push_str(",\"zero_python_runtime\":true,\"zero_external_packages\":true,\"zero_mcp_servers\":true,\"binary_path\":")
+    uncover.util.push_json_str(mut b, self_p)
+    b.push_str(",\"bundled_wordlist_found\":")
+    b.push_str(if has_wl { "true" } else { "false" })
+    b.push_str(",\"bundled_wordlist_path\":")
+    uncover.util.push_json_str(mut b, wl_path)
+    b.push_str(",\"host_helpers\":{\"curl\":")
+    b.push_str(if has_curl { "true" } else { "false" })
+    b.push_str(",\"blood\":")
+    b.push_str(if has_blood { "true" } else { "false" })
+    b.push_str(",\"git\":")
+    b.push_str(if has_git { "true" } else { "false" })
+    b.push_str("},\"timestamp_utc\":")
+    uncover.util.push_json_str(mut b, uncover.util.utc_now_iso())
+    b.push_str("}")
+    uncover.util.ok_result("doctor", "doctor", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+fn copy_tree_recursive(src_dir: str, dst_dir: str) -> u64 needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(dst_dir.clone())
+    let files: Vec<str> = []
+    uncover.ingest.collect_files_sorted(src_dir.clone(), "", mut files, 500)
+    let copied: u64 = 0
+    for rel in files {
+        let s = std.path.join(src_dir.clone(), rel.clone())
+        let d = std.path.join(dst_dir.clone(), rel.clone())
+        let parent_r = try std.path.parent(d.clone())
+        if parent_r is .Ok(par) {
+            let _ = try std.sys.Fs.make_dir_all(par)
+        }
+        if uncover.util.read_bytes_opt(s) is .Some(data) {
+            let wr = try std.sys.Fs.write(d, data)
+            if wr is .Ok(_) { copied += 1 }
+        }
+    }
+    copied
+}
+
+fn run_setup(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, ["--dry-run"])
+    let client = uncover.util.to_lower_ascii(p.get_or("--client", "all"))
+    let dry = p.has("--dry-run")
+    let skill_src = p.get_or("--skill-dir", ".agents/skills/uncover-anything")
+    if !uncover.util.path_exists(std.path.join(skill_src.clone(), "SKILL.md")) {
+        return uncover.util.err_result(2, "setup", "setup", "MISSING_SKILL_DIR", "bad_input", false,
+            "Cannot locate SKILL.md under '${skill_src}'.",
+            "Run from the uncover-anything repo root or pass --skill-dir <path>.")
+    }
+    let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""
+    if home.is_empty() {
+        return uncover.util.err_result(2, "setup", "setup", "NO_HOME_DIR", "environment", false,
+            "HOME / USERPROFILE environment variable is unset.",
+            "Set HOME and retry.")
+    }
+
+    let targets: Vec<(str, str)> = []
+    if client == "all" || client == "claude-code" || client == "claude" {
+        targets.push(("claude-code", std.path.join(home.clone(), ".claude/skills/uncover-anything")))
+    }
+    if client == "all" || client == "codex" {
+        targets.push(("codex", std.path.join(home.clone(), ".codex/skills/uncover-anything")))
+    }
+    if client == "all" || client == "cursor" {
+        targets.push(("cursor", std.path.join(home.clone(), ".cursor/skills/uncover-anything")))
+    }
+    if client == "all" || client == "antigravity" {
+        targets.push(("antigravity", std.path.join(home.clone(), ".gemini/antigravity/skills/uncover-anything")))
+    }
+    if client == "all" || client == "gemini-cli" || client == "gemini" {
+        targets.push(("gemini-cli", std.path.join(home.clone(), ".gemini/skills/uncover-anything")))
+    }
+    if client == "all" || client == "opencode" {
+        targets.push(("opencode", std.path.join(home.clone(), ".config/opencode/skills/uncover-anything")))
+    }
+    if client == "all" || client == "windsurf" {
+        targets.push(("windsurf", std.path.join(home.clone(), ".codeium/windsurf/skills/uncover-anything")))
+    }
+    if targets.is_empty() {
+        return uncover.util.err_result(2, "setup", "setup", "UNKNOWN_CLIENT", "bad_input", false,
+            "Unknown client '${client}'.",
+            "Use one of: all, claude-code, codex, cursor, antigravity, gemini-cli, opencode, windsurf.")
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":\"OK\",\"dry_run\":")
+    b.push_str(if dry { "true" } else { "false" })
+    b.push_str(",\"skill_source\":")
+    uncover.util.push_json_str(mut b, skill_src)
+    b.push_str(",\"installed\":[")
+    for i in 0..targets.len() {
+        if i > 0 { b.push_byte(',') }
+        let name = targets[i].0
+        let dst = targets[i].1
+        let n_files: u64 = 0
+        if !dry {
+            n_files = copy_tree_recursive(skill_src.clone(), dst.clone())
+        }
+        b.push_str("{\"client\":")
+        uncover.util.push_json_str(mut b, name)
+        b.push_str(",\"destination\":")
+        uncover.util.push_json_str(mut b, dst)
+        b.push_str(",\"files_copied\":")
+        b.push_u64(n_files)
+        b.push_str("}")
+    }
+    b.push_str("]}")
+    uncover.util.ok_result("setup", "setup", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+/// Zero-network self-verification exercising Blood runtime, MemFs ledger, Z13 gate, math zeta, Lean audit, and inspect.
+pub fn run_selftest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let _ = argv
+    let checks: Vec<(str, bool, str)> = []
+
+    // 1. Wordlist check
+    let wl = uncover.util.locate_wordlist()
+    checks.push(("bundled_wordlist", wl is .Some(_), wl.clone() ?? "not found"))
+
+    // 2. Math eval check: zeta(2) == pi^2 / 6
+    let mres = uncover.math_audit.eval_expr("zeta(2) - pi^2/6")
+    let math_ok = match mres {
+        .Ok(v) => std.f64.abs(v) < 1.0e-10
+        .Err(_) => false
+    }
+    checks.push(("math_zeta_identity", math_ok, "zeta(2) - pi^2/6 < 1e-10"))
+
+    // 3. Ramanujan constant check: zeta(3/2)/zeta(3) == 2.1732543...
+    let rres = uncover.math_audit.eval_expr("zeta(3/2)/zeta(3)")
+    let ram_ok = match rres {
+        .Ok(v) => std.f64.abs(v - 2.1732543125) < 1.0e-6
+        .Err(_) => false
+    }
+    checks.push(("math_ramanujan_constant", ram_ok, "zeta(3/2)/zeta(3) ~= 2.1732543"))
+
+    // 4. Schema introspection check
+    let sres = uncover.schemas.run_schema(["adjudicate", "publication-gate"])
+    checks.push(("schema_introspection", sres.exit_code == 0 && sres.json.contains("publication-gate"), "exit_code=${sres.exit_code}"))
+
+    // 5. Structured error check
+    let eres = uncover.inspect.run_inspect(["--input", "/nonexistent/uncover_selftest_missing.pdf"])
+    checks.push(("structured_error_contract", eres.exit_code == 2 && eres.json.contains("\"status\": \"ERROR\"") && eres.json.contains("file_not_found"), "exit_code=${eres.exit_code}"))
+
+    // 6. Isolated in-memory case lifecycle + tamper detection using Blood's MemFs + Clock.Fixed!
+    let mem_ok = false
+    let mem_detail = ""
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let init_r = uncover.ledger.run_init(["/case", "--title", "SelfTest Case", "--question", "Is custody intact?"])
+        let _ = try std.sys.write_text("/doc.txt", "Original forensic evidence text.")
+        let ing = uncover.ingest.run_ingest(["--input", "/doc.txt", "--artifact-id", "DOC_01"])
+        let rec_r = try uncover.ledger.record_to_case("/case", "INGEST", "ingest", ing.json, ing.exit_code, ["doc.txt"])
+        let rec_path = match rec_r {
+            .Ok(sum) => sum.retained_path
+            .Err(_) => ""
+        }
+        let ver1 = uncover.ledger.run_evidence(["verify", "/case"])
+        // Tamper with the stored evidence artifact to verify SHA-256 tamper detection catches it
+        if !rec_path.is_empty() {
+            let full_rec = std.path.join("/case", rec_path)
+            let _ = try std.sys.write_text(full_rec, "{\"tampered\":true}")
+        }
+        let ver2 = uncover.ledger.run_evidence(["verify", "/case"])
+        mem_ok = init_r.exit_code == 0 && ver1.exit_code == 0 && ver1.json.contains("PASS_CUSTODY_INTACT") && ver2.exit_code != 0 && ver2.json.contains("FAIL_CUSTODY_TAMPERED_OR_MISSING")
+        mem_detail = "init=${init_r.exit_code}, clean=${ver1.exit_code}, tampered=${ver2.exit_code}"
+    }
+    checks.push(("memfs_case_lifecycle_and_tamper_detection", mem_ok, mem_detail))
+
+    // 7. In-memory Z13 offline unicity gate check
+    let z13_ok = false
+    let z13_detail = ""
+    if wl is .Some(wl_path) {
+        let gr = uncover.gate.run_gate("cipher", [
+            "--text", "AEN+8K8M8TNAM",
+            "--cipher-model", "homophonic",
+            "--alphabet-size", "26",
+            "--wordlist", wl_path,
+        ])
+        z13_ok = gr.exit_code == 0 && gr.json.contains("STOP_BELOW_UNICITY")
+        z13_detail = "STOP_BELOW_UNICITY verified offline"
+    } else {
+        z13_detail = "skipped (wordlist missing)"
+    }
+    checks.push(("z13_offline_unicity_gate", z13_ok, z13_detail))
+
+    // 8. In-memory PDF + Lean audit checks
+    let foren_ok = false
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let _ = try std.sys.write_text("/sample.pdf", "%PDF-1.4\n/CreationDate (D:20260101)\n/ModDate (D:20260201)\n%%EOF\n%%EOF\n")
+        let pdf_r = uncover.inspect.run_inspect(["--input", "/sample.pdf"])
+        let _ = try std.sys.write_text("/tainted.lean", "theorem foo : True := by sorry\n")
+        let lean_r = uncover.math_audit.run_math("audit-lean", ["--input", "/tainted.lean"])
+        foren_ok = pdf_r.exit_code == 0 && pdf_r.json.contains("\"eof_marker_count\": 2") && lean_r.exit_code != 0 && lean_r.json.contains("FAIL_TAINTED_LEAN_PROOF")
+    }
+    checks.push(("pdf_inspect_and_lean_audit", foren_ok, "PDF incremental update + Lean sorry detection"))
+
+    let all_pass = true
+    let passed_n: u64 = 0
+    for c in checks {
+        if c.1 { passed_n += 1 } else { all_pass = false }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":")
+    uncover.util.push_json_str(mut b, if all_pass { "PASS" } else { "FAIL" })
+    b.push_str(",\"version\":")
+    uncover.util.push_json_str(mut b, uncover.util.VERSION)
+    b.push_str(",\"passed\":")
+    b.push_u64(passed_n)
+    b.push_str(",\"total\":")
+    b.push_u64(checks.len())
+    b.push_str(",\"checks\":[")
+    for i in 0..checks.len() {
+        if i > 0 { b.push_byte(',') }
+        b.push_str("{\"name\":")
+        uncover.util.push_json_str(mut b, checks[i].0)
+        b.push_str(",\"passed\":")
+        b.push_str(if checks[i].1 { "true" } else { "false" })
+        b.push_str(",\"detail\":")
+        uncover.util.push_json_str(mut b, checks[i].2)
+        b.push_str("}")
+    }
+    b.push_str("]}")
+    uncover.util.code_result(if all_pass { 0 } else { 1 }, "selftest", "selftest", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+fn dispatch_command(cmd: str, rest: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    if cmd == "doctor" { return run_doctor(rest) }
+    if cmd == "selftest" { return run_selftest(rest) }
+    if cmd == "setup" { return run_setup(rest) }
+    if cmd == "schema" { return uncover.schemas.run_schema(rest) }
+    if cmd == "route" { return uncover.route.run_route(rest) }
+    if cmd == "init" { return uncover.ledger.run_init(rest) }
+    if cmd == "status" { return uncover.ledger.run_status(rest) }
+    if cmd == "source" { return uncover.ledger.run_source(rest) }
+    if cmd == "claim" { return uncover.ledger.run_claim(rest) }
+    if cmd == "unknown" { return uncover.ledger.run_unknown(rest) }
+    if cmd == "report-check" { return uncover.ledger.run_report_check(rest) }
+    if cmd == "evidence" { return uncover.ledger.run_evidence(rest) }
+    if cmd == "scaffold-audit" { return uncover.ledger.run_scaffold_audit(rest) }
+    if cmd == "ingest" { return uncover.ingest.run_ingest(rest) }
+    if cmd == "inspect" { return uncover.inspect.run_inspect(rest) }
+    if cmd == "check-archive" { return uncover.network.run_check_archive(rest) }
+    if cmd == "search-prior-art" { return uncover.network.run_search_prior_art(rest) }
+    if cmd == "check-github-repo" { return uncover.network.run_check_github_repo(rest) }
+    if cmd == "triage" { return uncover.network.run_triage(rest) }
+
+    // Domain command groups taking `<group> <subcmd> [args...]`
+    let is_group = cmd == "gate" || cmd == "decipher" || cmd == "graph"
+        || cmd == "forensics" || cmd == "science" || cmd == "math"
+        || cmd == "integrity" || cmd == "adjudicate"
+    if is_group {
+        if rest.is_empty() {
+            return uncover.util.err_result(2, cmd.clone(), cmd.clone(), "MISSING_SUBCOMMAND", "bad_input", false,
+                "Group '${cmd}' requires a subcommand.",
+                "Run `uncover schema` or `uncover --help` to list subcommands.")
+        }
+        let sub = rest[0].clone()
+        let sub_args: Vec<str> = []
+        for i in 1..rest.len() { sub_args.push(rest[i].clone()) }
+        if cmd == "gate" { return uncover.gate.run_gate(sub, sub_args) }
+        if cmd == "decipher" { return uncover.decipher.run_decipher(sub, sub_args) }
+        if cmd == "graph" { return uncover.graph.run_graph(sub, sub_args) }
+        if cmd == "forensics" { return uncover.forensics.run_forensics(sub, sub_args) }
+        if cmd == "science" { return uncover.science.run_science(sub, sub_args) }
+        if cmd == "math" { return uncover.math_audit.run_math(sub, sub_args) }
+        if cmd == "integrity" { return uncover.integrity.run_integrity(sub, sub_args) }
+        if cmd == "adjudicate" { return uncover.adjudicate.run_adjudicate(sub, sub_args) }
+    }
+
+    uncover.util.err_result(2, "cli", cmd.clone(), "UNKNOWN_COMMAND", "bad_input", false,
+        "Unknown command '${cmd}'.",
+        "Run `uncover --help` or `uncover schema` to inspect valid commands.")
+}
+
+fn is_ledger_self_command(cmd: str) -> bool {
+    cmd == "init" || cmd == "status" || cmd == "source" || cmd == "claim"
+        || cmd == "unknown" || cmd == "report-check" || cmd == "evidence"
+        || cmd == "scaffold-audit" || cmd == "doctor" || cmd == "selftest"
+        || cmd == "setup" || cmd == "schema"
+}
+
+fn write_stdout_line(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(s)
+    if !s.ends_with("\n") {
+        let _ = try std.sys.Stdio.write_out("\n")
+    }
+}
+
+pub fn run_cli(argv: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    if argv.is_empty() {
+        write_stdout_line(usage_text())
+        return 0
+    }
+
+    // Extract global wrapper flags (--case, --summary, --max-bytes, --output) anywhere before/after cmd,
+    // while keeping --case available to ledger commands that consume it directly.
+    let case_dir = ""
+    let summary_mode = false
+    let max_bytes: u64 = 0
+    let out_file = ""
+    let filtered: Vec<str> = []
+
+    let i: u64 = 0
+    while i < argv.len() {
+        let tok = argv[i]
+        if tok == "--help" || tok == "-h" {
+            if filtered.is_empty() {
+                write_stdout_line(usage_text())
+                return 0
+            }
+            filtered.push(tok.clone())
+            i += 1
+        } else if tok == "--version" || tok == "-V" {
+            if filtered.is_empty() {
+                write_stdout_line("uncover ${uncover.util.VERSION} (Blood)")
+                return 0
+            }
+            filtered.push(tok.clone())
+            i += 1
+        } else if tok == "--summary" {
+            summary_mode = true
+            i += 1
+        } else if tok == "--json" {
+            // Output is always structured JSON; accept --json flag gracefully
+            i += 1
+        } else if tok == "--case" && i + 1 < argv.len() {
+            case_dir = argv[i + 1].clone()
+            filtered.push(tok.clone())
+            filtered.push(argv[i + 1].clone())
+            i += 2
+        } else if tok.starts_with("--case=") {
+            let v: view str = tok[7..tok.len()]
+            case_dir = v.to_owned()
+            filtered.push(tok.clone())
+            i += 1
+        } else if tok == "--max-bytes" && i + 1 < argv.len() {
+            max_bytes = uncover.util.parse_u64_or(argv[i + 1], 0)
+            i += 2
+        } else if tok == "--output" && i + 1 < argv.len() {
+            out_file = argv[i + 1].clone()
+            i += 2
+        } else {
+            filtered.push(tok.clone())
+            i += 1
+        }
+    }
+
+    if filtered.is_empty() {
+        write_stdout_line(usage_text())
+        return 0
+    }
+
+    let cmd = filtered[0].clone()
+    let rest: Vec<str> = []
+    for j in 1..filtered.len() {
+        // Strip --case <dir> from non-ledger commands so subcommand parsers stay clean
+        if !is_ledger_self_command(cmd.clone()) {
+            if filtered[j] == "--case" && j + 1 < filtered.len() {
+                continue
+            }
+            if j > 1 && filtered[j - 1] == "--case" {
+                continue
+            }
+            if filtered[j].starts_with("--case=") {
+                continue
+            }
+        }
+        rest.push(filtered[j].clone())
+    }
+
+    let res = dispatch_command(cmd.clone(), rest.clone())
+    let payload = res.json.clone()
+
+    // Auto-record analytical commands to the case ledger when --case is provided
+    let ev_id = ""
+    let retained_path = ""
+    if !case_dir.is_empty() && !is_ledger_self_command(cmd.clone()) {
+        let rec_r = try uncover.ledger.record_to_case(
+            case_dir.clone(),
+            res.stage.clone(),
+            res.command.clone(),
+            payload.clone(),
+            res.exit_code,
+            rest,
+        )
+        if rec_r is .Ok(rec) {
+            ev_id = rec.evidence_id
+            retained_path = rec.retained_path
+        }
+    }
+
+    if !out_file.is_empty() {
+        let _ = try std.sys.write_text(out_file.clone(), payload.clone())
+    }
+
+    let display = payload.clone()
+    if summary_mode || (max_bytes > 0 && payload.len() > max_bytes) {
+        display = uncover.ledger.summarize_payload(payload, ev_id, retained_path)
+    }
+
+    write_stdout_line(display)
+    res.exit_code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        run_cli(args)
+    }
+}

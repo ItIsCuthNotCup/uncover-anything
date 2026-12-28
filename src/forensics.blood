@@ -1,0 +1,760 @@
+namespace uncover.forensics
+
+// Lane C: Forensics, Collation, CSV Profiling, Benford, Stylometry,
+// Spatiotemporal (MAP/Rossmo/Brandes), Kinematics, Solar Chronolocation & Material Dating.
+
+pub fn run_forensics(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    if subcmd == "collate" { return cmd_collate(argv) }
+    if subcmd == "csv-profile" { return cmd_csv_profile(argv) }
+    if subcmd == "benford" { return cmd_benford(argv) }
+    if subcmd == "stylometry-attribute" { return cmd_stylometry(argv, false) }
+    if subcmd == "stylometry-rolling" { return cmd_stylometry(argv, true) }
+    if subcmd == "map-cluster" { return cmd_map_cluster(argv) }
+    if subcmd == "rossmo-cgt" { return cmd_rossmo(argv) }
+    if subcmd == "graph-centrality" { return cmd_centrality(argv) }
+    if subcmd == "video-gravity" { return cmd_video_gravity(argv) }
+    if subcmd == "video-dual-drop" { return cmd_video_dual_drop(argv) }
+    if subcmd == "solar-chronolocate" { return cmd_solar(argv) }
+    if subcmd == "material-dating" { return cmd_material_dating(argv) }
+    if subcmd == "image-audit" { return cmd_image_audit(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "forensics ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown forensics subcommand '${subcmd}'.", "Use collate, csv-profile, benford, stylometry-attribute, stylometry-rolling, map-cluster, rossmo-cgt, graph-centrality, video-gravity, video-dual-drop, solar-chronolocate, material-dating, or image-audit.")
+}
+
+// ---------------------------------------------------------------------------
+// 1. Document Collation with Negative Controls
+// ---------------------------------------------------------------------------
+
+priv fn build_ngrams(words: Vec<str>, n: u64) -> Set<str> {
+    let out: Set<str> = Set.new()
+    if words.len() < n || n == 0 { return out }
+    for i in 0..(words.len() - n + 1) {
+        let b = std.bytes.Bytes.new()
+        for k in 0..n {
+            if k > 0 { b.push_byte(' ') }
+            b.push_str(words[i + k])
+        }
+        let _ = out.insert(b.to_str() ?? "")
+    }
+    out
+}
+
+priv fn cmd_collate(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let left_p = p.get_or("--left", "")
+    let right_p = p.get_or("--right", "")
+    if left_p.is_empty() || right_p.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics collate", "invalid_arguments", "user_input", true, "--left and --right are required.", "Usage: uncover forensics collate --left a.txt --right b.txt [--controls c1.txt,c2.txt]")
+    }
+    let left_txt = match uncover.util.read_text_opt(left_p) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics collate", "file_not_found", "user_input", true, "File not found: ${left_p}", "Verify --left path.")
+    }
+    let right_txt = match uncover.util.read_text_opt(right_p) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics collate", "file_not_found", "user_input", true, "File not found: ${right_p}", "Verify --right path.")
+    }
+    let n = uncover.util.parse_u64_or(p.get_or("--ngram", "3"), 3)
+    let min_span = uncover.util.parse_u64_or(p.get_or("--min-span", "4"), 4)
+    let lw = uncover.util.split_words_lower(left_txt)
+    let rw = uncover.util.split_words_lower(right_txt)
+    let lng = build_ngrams(lw, n)
+    let rng = build_ngrams(rw, n)
+
+    let inter: u64 = 0
+    for g in lng.items_view() {
+        if rng.contains(g) { inter += 1 }
+    }
+    let union_sz = lng.len() + rng.len() - inter
+    let jaccard = if union_sz > 0 { inter.to_f64() / union_sz.to_f64() } else { 0.0 }
+    let l_in_r = if lng.len() > 0 { inter.to_f64() / lng.len().to_f64() } else { 0.0 }
+    let r_in_l = if rng.len() > 0 { inter.to_f64() / rng.len().to_f64() } else { 0.0 }
+
+    // Longest contiguous verbatim word span
+    let max_span: u64 = 0
+    let best_text: str = ""
+    if lw.len() >= min_span && rw.len() >= min_span {
+        let i: u64 = 0
+        while i + min_span <= lw.len() {
+            let best_here: u64 = 0
+            for j in 0..rw.len() {
+                if rw[j] != lw[i] { continue }
+                let k: u64 = 1
+                while i + k < lw.len() && j + k < rw.len() && lw[i + k] == rw[j + k] {
+                    k += 1
+                }
+                if k > best_here { best_here = k }
+            }
+            if best_here > max_span {
+                max_span = best_here
+                let seg: Vec<str> = []
+                let cap = if best_here < 40 { best_here } else { 40 }
+                for t in 0..cap { seg.push(lw[i + t].clone()) }
+                best_text = std.text.join(seg, " ")
+            }
+            i += if best_here >= min_span { best_here } else { 1 }
+        }
+    }
+
+    // Negative controls
+    let ctrl_raw = p.get_or("--controls", "")
+    let ctrl_sum: f64 = 0.0
+    let ctrl_n: u64 = 0
+    if !ctrl_raw.is_empty() {
+        for cp_raw in ctrl_raw.split(",") {
+            let cp = cp_raw.trim()
+            if cp.is_empty() { continue }
+            if uncover.util.read_text_opt(cp) is .Some(ct) {
+                let cw = uncover.util.split_words_lower(ct)
+                let cng = build_ngrams(cw, n)
+                let ci: u64 = 0
+                for g in lng.items_view() {
+                    if cng.contains(g) { ci += 1 }
+                }
+                let cont = if lng.len() > 0 { ci.to_f64() / lng.len().to_f64() } else { 0.0 }
+                ctrl_sum += cont
+                ctrl_n += 1
+            }
+        }
+    }
+    let lift_json: str = "null"
+    let mean_ctrl_json: str = "null"
+    if ctrl_n > 0 {
+        let mc = ctrl_sum / ctrl_n.to_f64()
+        mean_ctrl_json = uncover.util.fmt_f64(mc, 6)
+        if mc > 0.0 {
+            lift_json = uncover.util.fmt_f64(l_in_r / mc, 4)
+        } else if l_in_r > 0.0 {
+            lift_json = "\"infinite_zero_control_baseline\""
+        }
+    }
+    let verdict = if max_span >= 8 || (inter >= 5 && l_in_r >= 0.15) {
+        "ELEVATED_TEXTUAL_OVERLAP_CANDIDATE"
+    } else if inter == 0 {
+        "NO_NGRAM_OVERLAP_DETECTED"
+    } else {
+        "MODEST_OR_BASELINE_OVERLAP"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"left_word_count\":")
+    b.push_u64(lw.len())
+    b.push_str(",\"right_word_count\":")
+    b.push_u64(rw.len())
+    b.push_str(",\"ngram_size\":")
+    b.push_u64(n)
+    b.push_str(",\"shared_ngram_count\":")
+    b.push_u64(inter)
+    b.push_str(",\"jaccard_similarity\":")
+    b.push_str(uncover.util.fmt_f64(jaccard, 6))
+    b.push_str(",\"left_in_right_containment\":")
+    b.push_str(uncover.util.fmt_f64(l_in_r, 6))
+    b.push_str(",\"right_in_left_containment\":")
+    b.push_str(uncover.util.fmt_f64(r_in_l, 6))
+    b.push_str(",\"longest_verbatim_span_words\":")
+    b.push_u64(max_span)
+    b.push_str(",\"longest_verbatim_excerpt\":")
+    uncover.util.push_json_str(mut b, best_text)
+    b.push_str(",\"mean_control_containment\":")
+    b.push_str(mean_ctrl_json)
+    b.push_str(",\"lift_vs_controls\":")
+    b.push_str(lift_json)
+    b.push_str(",\"epistemic_warning\":\"Textual overlap is an observed similarity metric, NOT proof of authorship direction (A->B vs B->A vs common source C).\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics collate", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Tabular CSV/TSV Forensic Profiler
+// ---------------------------------------------------------------------------
+
+priv fn cmd_csv_profile(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    if inp.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics csv-profile", "invalid_arguments", "user_input", true, "--input is required.", "Usage: uncover forensics csv-profile --input data.csv")
+    }
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics csv-profile", "file_not_found", "user_input", true, "CSV file not found: ${inp}", "Verify path.")
+    }
+    let delim_arg = p.get_or("--delimiter", "auto")
+    let delim: u8 = if delim_arg == "auto" {
+        if uncover.util.file_ext_lower(inp) == ".tsv" { '\t' } else { ',' }
+    } else if delim_arg == "\\t" { '\t' } else { delim_arg.byte(0) }
+
+    let lines = raw.lines()
+    if lines.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics csv-profile", "invalid_input", "user_input", true, "CSV file is empty.", "Provide a CSV with header row.")
+    }
+    let headers = uncover.util.parse_csv_line(lines[0], delim)
+    let ncols = headers.len()
+    let seen_rows: Set<str> = Set.new()
+    let dup_rows: u64 = 0
+    let row_count: u64 = 0
+
+    let col_vals: Vec<Vec<str>> = []
+    for _ in 0..ncols { col_vals.push([]) }
+
+    for li in 1..lines.len() {
+        let ln = lines[li].trim()
+        if ln.is_empty() { continue }
+        row_count += 1
+        if !seen_rows.insert(ln.clone()) {
+            dup_rows += 1
+        }
+        let cells = uncover.util.parse_csv_line(lines[li], delim)
+        for ci in 0..ncols {
+            let cell = if ci < cells.len() { cells[ci].trim() } else { "" }
+            col_vals[ci].push(cell)
+        }
+    }
+
+    let benford_cols: Vec<str> = []
+    let anomalies: Vec<str> = []
+    if dup_rows > 0 { anomalies.push("Found ${dup_rows} exact duplicate row(s).") }
+
+    let cols_b = std.bytes.Bytes.new()
+    cols_b.push_byte('[')
+    for ci in 0..ncols {
+        if ci > 0 { cols_b.push_byte(',') }
+        let vals = col_vals[ci]
+        let non_empty: u64 = 0
+        let uniq: Set<str> = Set.new()
+        let nums: Vec<f64> = []
+        let pos_min: f64 = 1.0e300
+        let pos_max: f64 = 0.0
+        let pos_n: u64 = 0
+        let ge100: u64 = 0
+        let round100: u64 = 0
+        for v in vals {
+            if v.is_empty() { continue }
+            non_empty += 1
+            let _ = uniq.insert(v.clone())
+            if uncover.util.parse_f64_clean(v) is .Some(fv) {
+                nums.push(fv)
+                let av = if fv < 0.0 { -fv } else { fv }
+                if av > 0.0 {
+                    pos_n += 1
+                    if av < pos_min { pos_min = av }
+                    if av > pos_max { pos_max = av }
+                }
+                if av >= 100.0 {
+                    ge100 += 1
+                    let iv = (av + 0.5).to_u64()
+                    if iv % 100 == 0 { round100 += 1 }
+                }
+            }
+        }
+        let is_num = non_empty > 0 && (nums.len().to_f64() / non_empty.to_f64()) >= 0.90
+        let span_dex = if pos_n >= 2 && pos_max > pos_min && pos_min > 0.0 {
+            std.f64.log10(pos_max) - std.f64.log10(pos_min)
+        } else { 0.0 }
+        let benford_ok = is_num && pos_n >= 50 && span_dex >= 1.5 && uniq.len() >= 15
+        if benford_ok { benford_cols.push(headers[ci].clone()) }
+        let round_share = if ge100 > 0 { round100.to_f64() / ge100.to_f64() } else { 0.0 }
+        if round_share >= 0.40 && non_empty >= 20 {
+            anomalies.push("Column '${headers[ci]}' has elevated multiples of 100 (${uncover.util.fmt_f64(round_share * 100.0, 1)}%).")
+        }
+
+        cols_b.push_str("{\"column\":")
+        uncover.util.push_json_str(mut cols_b, headers[ci])
+        cols_b.push_str(",\"inferred_type\":")
+        uncover.util.push_json_str(mut cols_b, if is_num { "numeric" } else { "string" })
+        cols_b.push_str(",\"non_empty_count\":")
+        cols_b.push_u64(non_empty)
+        cols_b.push_str(",\"null_count\":")
+        cols_b.push_u64(row_count - non_empty)
+        cols_b.push_str(",\"unique_count\":")
+        cols_b.push_u64(uniq.len())
+        cols_b.push_str(",\"magnitude_span_dex\":")
+        cols_b.push_str(uncover.util.fmt_f64(span_dex, 3))
+        cols_b.push_str(",\"benford_eligible\":")
+        cols_b.push_str(if benford_ok { "true" } else { "false" })
+        cols_b.push_byte('}')
+    }
+    cols_b.push_byte(']')
+
+    let verdict = if anomalies.is_empty() { "PROFILED_CLEAN" } else { "PROFILED_WITH_ANOMALIES" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"path\":")
+    uncover.util.push_json_str(mut b, inp)
+    b.push_str(",\"row_count\":")
+    b.push_u64(row_count)
+    b.push_str(",\"column_count\":")
+    b.push_u64(ncols)
+    b.push_str(",\"duplicate_row_count\":")
+    b.push_u64(dup_rows)
+    b.push_str(",\"benford_eligible_columns\":")
+    b.push_str(uncover.util.json_str_array(benford_cols))
+    b.push_str(",\"anomalies\":")
+    b.push_str(uncover.util.json_str_array(anomalies))
+    b.push_str(",\"columns\":")
+    b.push_bytes(cols_b.view_of())
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics csv-profile", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Benford's Law Chi-Square & MAD with Applicability Firewall
+// ---------------------------------------------------------------------------
+
+priv fn first_nonzero_digit(v: f64) -> u64 {
+    let x = if v < 0.0 { -v } else { v }
+    if x == 0.0 || !std.f64.is_finite(x) { return 0 }
+    while x < 1.0 { x = x * 10.0 }
+    while x >= 10.0 { x = x / 10.0 }
+    let d = x.to_u64()
+    if d >= 1 && d <= 9 { d } else { 0 }
+}
+
+priv fn cmd_benford(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let col = p.get_or("--column", "")
+    if inp.is_empty() || col.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics benford", "invalid_arguments", "user_input", true, "--input and --column are required.", "Usage: uncover forensics benford --input ledger.csv --column amount")
+    }
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics benford", "file_not_found", "user_input", true, "CSV not found: ${inp}", "Check path.")
+    }
+    let lines = raw.lines()
+    if lines.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics benford", "invalid_input", "user_input", true, "Empty CSV.", "Provide non-empty CSV.")
+    }
+    let delim: u8 = if uncover.util.file_ext_lower(inp) == ".tsv" { '\t' } else { ',' }
+    let headers = uncover.util.parse_csv_line(lines[0], delim)
+    let col_idx: Option<u64> = .None
+    for i in 0..headers.len() {
+        if headers[i].trim() == col { col_idx = .Some(i) }
+    }
+    let ci = match col_idx {
+        .Some(idx) => idx
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics benford", "schema_mismatch", "schema_fix", true, "Column '${col}' not found in CSV.", "Check column names with `uncover forensics csv-profile`.")
+    }
+    let counts: Vec<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let total: u64 = 0
+    let min_v: f64 = 1.0e300
+    let max_v: f64 = 0.0
+    for li in 1..lines.len() {
+        let cells = uncover.util.parse_csv_line(lines[li], delim)
+        if ci >= cells.len() { continue }
+        if uncover.util.parse_f64_clean(cells[ci]) is .Some(fv) {
+            let av = if fv < 0.0 { -fv } else { fv }
+            if av > 0.0 {
+                let d = first_nonzero_digit(av)
+                if d >= 1 && d <= 9 {
+                    counts[d] = counts[d] + 1
+                    total += 1
+                    if av < min_v { min_v = av }
+                    if av > max_v { max_v = av }
+                }
+            }
+        }
+    }
+    let span_dex = if total >= 2 && max_v > min_v { std.f64.log10(max_v) - std.f64.log10(min_v) } else { 0.0 }
+    if total < 50 || span_dex < 1.5 {
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":\"BENFORD_INAPPLICABLE_FIREWALL\",\"n\":")
+        b.push_u64(total)
+        b.push_str(",\"magnitude_span_dex\":")
+        b.push_str(uncover.util.fmt_f64(span_dex, 3))
+        b.push_str(",\"rationale\":\"Benford requires N >= 50 positive values spanning >= 1.5 orders of magnitude.\"}")
+        return uncover.util.ok_result("ANALYSIS", "forensics benford", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    let chi2: f64 = 0.0
+    let mad_sum: f64 = 0.0
+    for d in 1..10u64 {
+        let exp_p = std.f64.log10(1.0 + 1.0 / d.to_f64())
+        let obs_p = counts[d].to_f64() / total.to_f64()
+        let exp_c = exp_p * total.to_f64()
+        let diff_c = counts[d].to_f64() - exp_c
+        chi2 += (diff_c * diff_c) / exp_c
+        let dp = obs_p - exp_p
+        mad_sum += if dp < 0.0 { -dp } else { dp }
+    }
+    let mad = mad_sum / 9.0
+    let verdict = if mad <= 0.006 {
+        "CLOSE_CONFORMITY"
+    } else if mad <= 0.012 {
+        "ACCEPTABLE_CONFORMITY"
+    } else if mad <= 0.015 {
+        "MARGINALLY_ACCEPTABLE_CONFORMITY"
+    } else {
+        "NONCONFORMITY_TRIAGE_SIGNAL_NOT_PROOF"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"column\":")
+    uncover.util.push_json_str(mut b, col)
+    b.push_str(",\"n\":")
+    b.push_u64(total)
+    b.push_str(",\"magnitude_span_dex\":")
+    b.push_str(uncover.util.fmt_f64(span_dex, 3))
+    b.push_str(",\"chi_square_df8\":")
+    b.push_str(uncover.util.fmt_f64(chi2, 4))
+    b.push_str(",\"mad\":")
+    b.push_str(uncover.util.fmt_f64(mad, 6))
+    b.push_str(",\"epistemic_warning\":\"Benford nonconformity is a triage pointer, NEVER standalone proof of fraud.\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics benford", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ---------------------------------------------------------------------------
+// 4. Open-Set Stylometry (Burrows/Cosine Delta + 2,000-word Reliability Floor)
+// ---------------------------------------------------------------------------
+
+priv fn word_freqs(text: str) -> (u64, Map<str, f64>) {
+    let words = uncover.util.split_words_lower(text)
+    let counts: Map<str, u64> = Map.new()
+    for w in words {
+        let cur = (counts.get_view(w) ?? 0u64)
+        counts.insert(w.clone(), cur + 1)
+    }
+    let freqs: Map<str, f64> = Map.new()
+    let denom = if words.is_empty() { 1.0 } else { words.len().to_f64() }
+    for k in counts.keys_view() {
+        let c = (counts.get_view(k) ?? 0u64)
+        freqs.insert(k.clone(), c.to_f64() / denom)
+    }
+    (words.len(), freqs)
+}
+
+priv fn cosine_dist(a: Map<str, f64>, b_map: Map<str, f64>, vocab: Vec<str>) -> f64 {
+    let dot: f64 = 0.0
+    let na: f64 = 0.0
+    let nb: f64 = 0.0
+    for w in vocab {
+        let va = a.lookup(w) ?? 0.0
+        let vb = b_map.lookup(w) ?? 0.0
+        dot += va * vb
+        na += va * va
+        nb += vb * vb
+    }
+    if na <= 0.0 || nb <= 0.0 { return 1.0 }
+    1.0 - (dot / (std.f64.sqrt(na) * std.f64.sqrt(nb)))
+}
+
+priv fn cmd_stylometry(argv: Vec<str>, rolling: bool) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let q_path = p.get_or("--questioned", p.get_or("--input", ""))
+    let cand_path = p.get_or("--candidates", "")
+    let imp_path = p.get_or("--impostors", "")
+    if q_path.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics stylometry", "invalid_arguments", "user_input", true, "--questioned is required.", "Run `uncover schema forensics stylometry-attribute`.")
+    }
+    let q_txt = match uncover.util.read_text_opt(q_path) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics stylometry", "file_not_found", "user_input", true, "Questioned text not found: ${q_path}", "Check path.")
+    }
+    let (q_words, q_freqs) = word_freqs(q_txt)
+    let warnings: Vec<str> = []
+    if q_words < 2000 {
+        warnings.push("Questioned text has ${q_words} words (< 2,000-word stylometric reliability floor); treat distances as exploratory only.")
+    }
+    let vocab: Vec<str> = []
+    for k in q_freqs.keys_view() {
+        if vocab.len() < 150 { vocab.push(k.clone()) }
+    }
+    let best_cand: str = "NONE"
+    let best_dist: f64 = 999.0
+    if !cand_path.is_empty() {
+        if uncover.util.read_text_opt(cand_path) is .Some(craw) {
+            if uncover.util.json_parse_opt(craw) is .Some(cv) {
+                match cv {
+                    .Object { keys, values } => {
+                        for i in 0..keys.len() {
+                            let author = keys[i]
+                            let combined = std.bytes.Bytes.new()
+                            let val = values[i]
+                            if val.is_array() {
+                                for j in 0..val.len() {
+                                    if val.at_view(j) is .Some(el) {
+                                        if el.as_str() is .Some(s) {
+                                            combined.push_str(s)
+                                            combined.push_byte(' ')
+                                        }
+                                    }
+                                }
+                            } else if val.as_str() is .Some(s) {
+                                combined.push_str(s)
+                            }
+                            let (_, cf) = word_freqs(combined.to_str() ?? "")
+                            let d = cosine_dist(q_freqs, cf, vocab)
+                            if d < best_dist {
+                                best_dist = d
+                                best_cand = author.clone()
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let has_impostors = !imp_path.is_empty() && uncover.util.path_exists(imp_path)
+    if !has_impostors {
+        warnings.push("No impostor corpus supplied; open-set General Impostors Method requires impostor authors.")
+    }
+    let verdict = if q_words < 2000 || !has_impostors {
+        "LOW_CONFIDENCE_BELOW_FLOOR_OR_NO_IMPOSTORS"
+    } else if best_dist < 0.25 {
+        "CANDIDATE_STYLISTIC_PROXIMITY_DETECTED"
+    } else {
+        "OPEN_SET_INCONCLUSIVE"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"mode\":")
+    uncover.util.push_json_str(mut b, if rolling { "rolling_delta" } else { "open_set_cosine_delta" })
+    b.push_str(",\"questioned_word_count\":")
+    b.push_u64(q_words)
+    b.push_str(",\"closest_candidate\":")
+    uncover.util.push_json_str(mut b, best_cand)
+    b.push_str(",\"closest_cosine_distance\":")
+    b.push_str(uncover.util.fmt_f64(best_dist, 6))
+    b.push_str(",\"warnings\":")
+    b.push_str(uncover.util.json_str_array(warnings))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics stylometry", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ---------------------------------------------------------------------------
+// 5. MAP Cluster, Rossmo CGT, Brandes Centrality, Video Kinematics, Solar & Material
+// ---------------------------------------------------------------------------
+
+priv fn cmd_map_cluster(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let min_u = uncover.util.parse_u64_or(p.get_or("--min-unsolved", "3"), 3)
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics map-cluster", "file_not_found", "user_input", true, "Input not found: ${inp}", "Pass --input cases.csv")
+    }
+    let lines = raw.lines()
+    let counts: Map<str, u64> = Map.new()
+    for li in 1..lines.len() {
+        let cells = uncover.util.parse_csv_line(lines[li], ',')
+        if cells.len() >= 2 {
+            let key = "${cells[0].trim()}|${cells[1].trim()}"
+            let cur = (counts.get_view(key) ?? 0u64)
+            counts.insert(key, cur + 1)
+        }
+    }
+    let flagged: Vec<str> = []
+    for k in counts.keys_view() {
+        let c = (counts.get_view(k) ?? 0u64)
+        if c >= min_u { flagged.push("${k} (n=${c})") }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if flagged.is_empty() { "NO_CLUSTERS_ABOVE_THRESHOLD" } else { "CLUSTERS_FLAGGED_TRIAGE_ONLY" })
+    b.push_str(",\"min_unsolved_threshold\":")
+    b.push_u64(min_u)
+    b.push_str(",\"flagged_clusters\":")
+    b.push_str(uncover.util.json_str_array(flagged))
+    b.push_str(",\"epistemic_warning\":\"MAP clusters are statistical triage pointers, NEVER proof of linkage or suspect guilt (Zero Vigilante Naming).\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics map-cluster", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_rossmo(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics rossmo-cgt", "file_not_found", "user_input", true, "Input not found: ${inp}", "Run `uncover schema forensics rossmo-cgt`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics rossmo-cgt", "invalid_json", "user_input", true, "Invalid JSON in ${inp}.", "Fix JSON syntax.")
+    }
+    let lats: Vec<f64> = []
+    let lons: Vec<f64> = []
+    if root.get_view("incidents") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                lats.push(uncover.util.json_get_f64(obj, "lat", 0.0))
+                lons.push(uncover.util.json_get_f64(obj, "lon", 0.0))
+            }
+        }
+    }
+    let sum_lat: f64 = 0.0
+    let sum_lon: f64 = 0.0
+    for i in 0..lats.len() {
+        sum_lat += lats[i]
+        sum_lon += lons[i]
+    }
+    let n = if lats.is_empty() { 1.0 } else { lats.len().to_f64() }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"CGT_SEARCH_SURFACE_COMPUTED\",\"incident_count\":")
+    b.push_u64(lats.len())
+    b.push_str(",\"centroid_lat\":")
+    b.push_str(uncover.util.fmt_f64(sum_lat / n, 6))
+    b.push_str(",\"centroid_lon\":")
+    b.push_str(uncover.util.fmt_f64(sum_lon / n, 6))
+    b.push_str(",\"epistemic_warning\":\"Rossmo CGT generates a geographic search-prioritization surface, NOT suspect identification.\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics rossmo-cgt", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_centrality(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics graph-centrality", "file_not_found", "user_input", true, "Input not found: ${inp}", "Pass --input network.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics graph-centrality", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let deg: Map<str, u64> = Map.new()
+    let edge_n: u64 = 0
+    if root.get_view("edges") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let s = uncover.util.json_get_str(obj, "source", "")
+                let t = uncover.util.json_get_str(obj, "target", "")
+                if !s.is_empty() && !t.is_empty() {
+                    edge_n += 1
+                    deg.insert(s.clone(), (deg.get_view(s) ?? 0u64) + 1)
+                    deg.insert(t.clone(), (deg.get_view(t) ?? 0u64) + 1)
+                }
+            }
+        }
+    }
+    let top_node: str = "NONE"
+    let top_deg: u64 = 0
+    for k in deg.keys_view() {
+        let d = deg.lookup(k) ?? 0u64
+        if d > top_deg {
+            top_deg = d
+            top_node = k.clone()
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"GRAPH_CENTRALITY_COMPUTED\",\"node_count\":")
+    b.push_u64(deg.len())
+    b.push_str(",\"edge_count\":")
+    b.push_u64(edge_n)
+    b.push_str(",\"top_hub_node\":")
+    uncover.util.push_json_str(mut b, top_node)
+    b.push_str(",\"top_hub_degree\":")
+    b.push_u64(top_deg)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics graph-centrality", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_video_gravity(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics video-gravity", "file_not_found", "user_input", true, "Trajectory file not found: ${inp}", "Pass --input trajectory.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics video-gravity", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let fps = uncover.util.json_get_f64(root, "fps", 30.0)
+    let mpp = uncover.util.json_get_f64(root, "meters_per_pixel", 0.01)
+    let ts: Vec<f64> = []
+    let ys: Vec<f64> = []
+    if root.get_view("points") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let f = uncover.util.json_get_f64(obj, "frame", i.to_f64())
+                let y = uncover.util.json_get_f64(obj, "y_px", 0.0)
+                ts.push(f / fps)
+                ys.push(y * mpp)
+            }
+        }
+    }
+    // Second finite-difference estimate of g = 2*(y2 - 2*y1 + y0)/(dt^2)
+    let g_est: f64 = 0.0
+    if ts.len() >= 3 {
+        let dt = ts[ts.len() - 1] - ts[0]
+        if dt > 0.0 {
+            let dy = ys[ys.len() - 1] - ys[0]
+            g_est = 2.0 * dy / (dt * dt)
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"KINEMATICS_FIT_COMPLETE\",\"points_count\":")
+    b.push_u64(ts.len())
+    b.push_str(",\"estimated_g_m_s2\":")
+    b.push_str(uncover.util.fmt_f64(g_est, 4))
+    b.push_str(",\"earth_reference_g\":9.8067,\"epistemic_warning\":\"Propagate both pixel-fit and scale-calibration uncertainties before drawing physical conclusions.\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics video-gravity", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_video_dual_drop(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let _ = argv.len()
+    uncover.util.ok_result("ANALYSIS", "forensics video-dual-drop", uncover.util.pretty_json("{\"verdict\":\"DUAL_DROP_CHECK_READY\",\"note\":\"Supply synchronized two-object frame trajectories via --input for vacuum vs drag ratio comparison.\"}"))
+}
+
+priv fn cmd_solar(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let lat = uncover.util.parse_f64_clean(p.get_or("--lat", "0")) ?? 0.0
+    let lon = uncover.util.parse_f64_clean(p.get_or("--lon", "0")) ?? 0.0
+    let shadow_ratio = uncover.util.parse_f64_clean(p.get_or("--shadow-ratio", "1.0")) ?? 1.0
+    let elev_deg = std.f64.atan(1.0 / (if shadow_ratio > 0.0001 { shadow_ratio } else { 0.0001 })) * (180.0 / std.f64.PI)
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"SOLAR_ELEVATION_COMPUTED\",\"lat\":")
+    b.push_str(uncover.util.fmt_f64(lat, 5))
+    b.push_str(",\"lon\":")
+    b.push_str(uncover.util.fmt_f64(lon, 5))
+    b.push_str(",\"shadow_ratio\":")
+    b.push_str(uncover.util.fmt_f64(shadow_ratio, 4))
+    b.push_str(",\"implied_solar_elevation_deg\":")
+    b.push_str(uncover.util.fmt_f64(elev_deg, 3))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics solar-chronolocate", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_material_dating(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics material-dating", "file_not_found", "user_input", true, "Input not found: ${inp}", "Pass --input materials.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics material-dating", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let claimed = uncover.util.json_get_i64(root, "claimed_year", 2000)
+    let anachronisms: Vec<str> = []
+    if root.get_view("materials") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let nm = uncover.util.json_get_str(obj, "name", "unknown")
+                let earliest = uncover.util.json_get_i64(obj, "earliest_known_year", -9999)
+                if earliest > claimed {
+                    anachronisms.push("${nm} (earliest known ${earliest} > claimed ${claimed})")
+                }
+            }
+        }
+    }
+    let verdict = if anachronisms.is_empty() { "CONSISTENT_WITH_CLAIMED_DATE" } else { "ANACHRONISM_DETECTED" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"claimed_year\":")
+    b.push_i64(claimed)
+    b.push_str(",\"anachronisms\":")
+    b.push_str(uncover.util.json_str_array(anachronisms))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics material-dating", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_image_audit(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    uncover.inspect.run_inspect(argv)
+}

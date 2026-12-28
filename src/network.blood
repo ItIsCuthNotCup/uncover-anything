@@ -1,0 +1,348 @@
+namespace uncover.network
+
+/// HTTP fetch helper backed by system `curl` so TLS always uses the host's audited TLS library.
+/// Never treats network errors, timeouts, or 401/402/403 blocks as negative evidence.
+pub struct HttpResponse {
+    pub ok: bool
+    pub http_code: u64
+    pub retrieval_status: str
+    pub body: str
+    pub error: str
+    pub timed_out: bool
+}
+
+fn run_curl(url: str, timeout_s: u64, head_only: bool, extra_headers: Vec<str>) -> HttpResponse needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "-sS",
+        "-L",
+        "--max-time",
+        "${timeout_s}",
+        "-A",
+        "UncoverAnything/${uncover.util.VERSION} (Blood)",
+    ]
+    if head_only {
+        args.push("-o")
+        args.push("/dev/null")
+        args.push("-w")
+        args.push("%{http_code}")
+    } else {
+        args.push("-w")
+        args.push("\n__UNCOVER_HTTP_CODE__:%{http_code}")
+    }
+    for h in extra_headers {
+        args.push("-H")
+        args.push(h.clone())
+    }
+    args.push(url.clone())
+
+    let cmd = std.sys.Command {
+        program: "curl",
+        args: args,
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: (timeout_s + 5) * 1_000_000_000u64,
+    }
+    let out_res = try std.sys.Process.run_status(cmd)
+    match out_res {
+        .Err(_) => HttpResponse {
+            ok: false,
+            http_code: 0,
+            retrieval_status: "tool_unavailable_or_timeout",
+            body: "",
+            error: "curl invocation failed or timed out; do NOT treat as negative evidence",
+            timed_out: true,
+        }
+        .Ok(out) => {
+            if out.timed_out {
+                return HttpResponse {
+                    ok: false,
+                    http_code: 0,
+                    retrieval_status: "timeout",
+                    body: "",
+                    error: "HTTP request timed out; do NOT treat as negative evidence",
+                    timed_out: true,
+                }
+            }
+            if head_only {
+                let code = uncover.util.parse_u64_or(out.stdout.trim(), 0)
+                let rstat = classify_http_code(code)
+                return HttpResponse {
+                    ok: code >= 200 && code < 400,
+                    http_code: code,
+                    retrieval_status: rstat,
+                    body: "",
+                    error: out.stderr.trim(),
+                    timed_out: false,
+                }
+            }
+            let marker = "\n__UNCOVER_HTTP_CODE__:"
+            let pos_res = try out.stdout.find(marker)
+            let body = out.stdout.clone()
+            let code: u64 = 0
+            if pos_res is .Ok(pos) {
+                let bview: view str = out.stdout[0..pos]
+                let cview: view str = out.stdout[(pos + marker.len())..out.stdout.len()]
+                body = bview.to_owned()
+                code = uncover.util.parse_u64_or(cview.trim(), 0)
+            }
+            let rstat = classify_http_code(code)
+            HttpResponse {
+                ok: code >= 200 && code < 400,
+                http_code: code,
+                retrieval_status: rstat,
+                body: body,
+                error: out.stderr.trim(),
+                timed_out: false,
+            }
+        }
+    }
+}
+
+fn classify_http_code(code: u64) -> str {
+    if code >= 200 && code < 400 { return "success" }
+    if code == 402 { return "paywalled" }
+    if code == 401 || code == 403 || code == 451 { return "blocked" }
+    if code == 429 { return "rate_limited" }
+    if code == 0 { return "network_error" }
+    "http_error"
+}
+
+pub fn run_check_archive(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Process, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, [])
+    let url = p.get_or("--url", "")
+    if url.is_empty() && !p.positionals.is_empty() {
+        url = p.positionals[0].clone()
+    }
+    if url.is_empty() {
+        return uncover.util.err_result(2, "network", "check-archive", "MISSING_ARGUMENT", "bad_input", false,
+            "Provide --url <https://...>.",
+            "Pass --url https://iiif.archive.org/iiif/RamanujanLostNotebook.")
+    }
+    let timeout_s = uncover.util.parse_u64_or(p.get_or("--timeout", "15"), 15)
+    let resp = run_curl(url.clone(), timeout_s, true, [])
+    let today = uncover.util.iso_today()
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":")
+    uncover.util.push_json_str(mut b, if resp.ok { "ONLINE_ACCESSIBLE" } else { "INACCESSIBLE_DO_NOT_TREAT_AS_NEGATIVE" })
+    b.push_str(",\"checked_url\":")
+    uncover.util.push_json_str(mut b, url)
+    b.push_str(",\"http_status\":")
+    b.push_u64(resp.http_code)
+    b.push_str(",\"retrieval_status\":")
+    uncover.util.push_json_str(mut b, resp.retrieval_status)
+    b.push_str(",\"retrieval_date\":")
+    uncover.util.push_json_str(mut b, today)
+    b.push_str(",\"treated_as_negative_result\":false")
+    if !resp.error.is_empty() {
+        b.push_str(",\"detail\":")
+        uncover.util.push_json_str(mut b, resp.error)
+    }
+    b.push_str("}")
+    uncover.util.ok_result("network", "check-archive", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+pub fn run_search_prior_art(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Process, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, [])
+    let query = p.get_or("--query", "")
+    if query.is_empty() && !p.positionals.is_empty() {
+        query = std.text.join(p.positionals, " ")
+    }
+    if query.is_empty() {
+        return uncover.util.err_result(2, "network", "search-prior-art", "MISSING_ARGUMENT", "bad_input", false,
+            "Provide --query <search_terms>.",
+            "Pass --query \"Ramanujan powerful numbers\" --sources crossref,openalex,arxiv.")
+    }
+    let sources_raw = p.get_or("--sources", "crossref,openalex,arxiv,ia")
+    let max_res = uncover.util.parse_u64_or(p.get_or("--max-results", "5"), 5)
+    let timeout_s = uncover.util.parse_u64_or(p.get_or("--timeout", "15"), 15)
+    let enc = uncover.util.url_encode(query.clone())
+    let srcs = sources_raw.split(",")
+    let today = uncover.util.iso_today()
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":\"OK\",\"query\":")
+    uncover.util.push_json_str(mut b, query)
+    b.push_str(",\"retrieval_date\":")
+    uncover.util.push_json_str(mut b, today)
+    b.push_str(",\"absence_of_search_results_treated_as_proof\":false,\"results\":[")
+
+    let emitted: u64 = 0
+    for sraw in srcs {
+        let src = uncover.util.to_lower_ascii(sraw.trim())
+        if src.is_empty() { continue }
+        let url = if src == "arxiv" {
+            "https://export.arxiv.org/api/query?search_query=all:${enc}&start=0&max_results=${max_res}"
+        } else if src == "crossref" {
+            "https://api.crossref.org/works?query=${enc}&rows=${max_res}"
+        } else if src == "openalex" {
+            "https://api.openalex.org/works?search=${enc}&per-page=${max_res}"
+        } else if src == "ia" || src == "internet_archive" {
+            "https://archive.org/advancedsearch.php?q=${enc}&rows=${max_res}&output=json"
+        } else if src == "oeis" {
+            "https://oeis.org/search?q=${enc}&fmt=json"
+        } else if src == "wayback" {
+            "https://web.archive.org/cdx/search/cdx?url=${enc}&output=json&limit=${max_res}"
+        } else if src == "wikipedia" {
+            "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${enc}&srlimit=${max_res}&format=json"
+        } else if src == "wikidata" {
+            "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${enc}&language=en&limit=${max_res}&format=json"
+        } else if src == "europepmc" {
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${enc}&pageSize=${max_res}&format=json"
+        } else {
+            ""
+        }
+        if url.is_empty() { continue }
+        if emitted > 0 { b.push_byte(',') }
+        emitted += 1
+        let resp = run_curl(url.clone(), timeout_s, false, [])
+        let preview = if resp.body.len() > 600 {
+            let cut = resp.body.floor_char_boundary(600)
+            let pv: view str = resp.body[0..cut]
+            pv.to_owned()
+        } else {
+            resp.body.clone()
+        }
+        b.push_str("{\"source\":")
+        uncover.util.push_json_str(mut b, src)
+        b.push_str(",\"url\":")
+        uncover.util.push_json_str(mut b, url)
+        b.push_str(",\"http_status\":")
+        b.push_u64(resp.http_code)
+        b.push_str(",\"retrieval_status\":")
+        uncover.util.push_json_str(mut b, resp.retrieval_status)
+        b.push_str(",\"bytes_received\":")
+        b.push_u64(resp.body.len())
+        b.push_str(",\"body_preview\":")
+        uncover.util.push_json_str(mut b, preview)
+        b.push_str("}")
+    }
+    b.push_str("],\"note\":\"Open-web API searches are never exhaustive; unread print/paywalled sources cap novelty at NOVELTY_UNVERIFIED.\"}")
+    uncover.util.ok_result("network", "search-prior-art", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+pub fn run_check_github_repo(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Process, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, ["--include-prs"])
+    let repo = p.get_or("--repo", "")
+    if repo.is_empty() && !p.positionals.is_empty() {
+        repo = p.positionals[0].clone()
+    }
+    if repo.is_empty() {
+        return uncover.util.err_result(2, "network", "check-github-repo", "MISSING_ARGUMENT", "bad_input", false,
+            "Provide --repo <owner/repo>.",
+            "Pass --repo ItIsCuthNotCup/uncover-anything.")
+    }
+    let timeout_s = uncover.util.parse_u64_or(p.get_or("--timeout", "15"), 15)
+    let hdrs: Vec<str> = ["Accept: application/vnd.github+json"]
+
+    let meta_url = "https://api.github.com/repos/${repo}"
+    let meta_resp = run_curl(meta_url.clone(), timeout_s, false, hdrs.clone())
+    let default_branch = "main"
+    let stars: u64 = 0
+    if meta_resp.ok {
+        if uncover.util.json_parse_opt(meta_resp.body.clone()) is .Some(mj) {
+            default_branch = uncover.util.json_get_str(mj.clone(), "default_branch", "main")
+            stars = uncover.util.json_get_u64(mj, "stargazers_count", 0)
+        }
+    }
+
+    let tree_url = "https://api.github.com/repos/${repo}/git/trees/${default_branch}?recursive=1"
+    let tree_resp = run_curl(tree_url.clone(), timeout_s, false, hdrs.clone())
+    let tree_entries: u64 = 0
+    let tree_truncated = false
+    if tree_resp.ok {
+        if uncover.util.json_parse_opt(tree_resp.body.clone()) is .Some(tj) {
+            tree_truncated = uncover.util.json_get_bool(tj.clone(), "truncated", false)
+            if tj.get_view("tree") is .Some(arr) {
+                if arr.is_array() { tree_entries = arr.len() }
+            }
+        }
+    }
+
+    let prs_incomplete = !p.has("--include-prs")
+    let pr_count: u64 = 0
+    if p.has("--include-prs") {
+        let q = uncover.util.url_encode("repo:${repo} is:pr")
+        let pr_url = "https://api.github.com/search/issues?q=${q}&per_page=1"
+        let pr_resp = run_curl(pr_url, timeout_s, false, hdrs)
+        if pr_resp.ok {
+            if uncover.util.json_parse_opt(pr_resp.body) is .Some(pj) {
+                pr_count = uncover.util.json_get_u64(pj.clone(), "total_count", 0)
+                prs_incomplete = uncover.util.json_get_bool(pj, "incomplete_results", false)
+            }
+        } else {
+            prs_incomplete = true
+        }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":")
+    uncover.util.push_json_str(mut b, if meta_resp.ok { "OK" } else { "INACCESSIBLE" })
+    b.push_str(",\"repo\":")
+    uncover.util.push_json_str(mut b, repo)
+    b.push_str(",\"default_branch\":")
+    uncover.util.push_json_str(mut b, default_branch)
+    b.push_str(",\"stargazers_count\":")
+    b.push_u64(stars)
+    b.push_str(",\"meta_http_status\":")
+    b.push_u64(meta_resp.http_code)
+    b.push_str(",\"tree_http_status\":")
+    b.push_u64(tree_resp.http_code)
+    b.push_str(",\"tree_entries_count\":")
+    b.push_u64(tree_entries)
+    b.push_str(",\"tree_truncated\":")
+    b.push_str(if tree_truncated { "true" } else { "false" })
+    b.push_str(",\"pr_total_count\":")
+    b.push_u64(pr_count)
+    b.push_str(",\"prs_and_issues_incomplete\":")
+    b.push_str(if prs_incomplete { "true" } else { "false" })
+    b.push_str(",\"retrieval_date\":")
+    uncover.util.push_json_str(mut b, uncover.util.iso_today())
+    b.push_str("}")
+    uncover.util.ok_result("network", "check-github-repo", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+pub fn run_triage(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Process, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, [])
+    let claim = p.get_or("--claim", "")
+    let url = p.get_or("--url", p.get_or("--artifact-url", ""))
+    if claim.is_empty() && url.is_empty() && !p.positionals.is_empty() {
+        claim = std.text.join(p.positionals, " ")
+    }
+    if claim.is_empty() && url.is_empty() {
+        return uncover.util.err_result(2, "network", "triage", "MISSING_ARGUMENT", "bad_input", false,
+            "Provide --claim <text> and/or --url <https://...>.",
+            "Pass --claim \"Viral claim\" --url https://example.org/doc.")
+    }
+    let tri = uncover.adjudicate.score_claim_triage(claim.clone())
+    let timeout_s = uncover.util.parse_u64_or(p.get_or("--timeout", "12"), 12)
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":\"OK\",\"claim\":")
+    uncover.util.push_json_str(mut b, claim)
+    b.push_str(",\"risk_level\":")
+    uncover.util.push_json_str(mut b, tri.0)
+    b.push_str(",\"red_flags\":")
+    b.push_str(uncover.util.json_str_array(tri.1))
+    b.push_str(",\"required_checks\":")
+    b.push_str(uncover.util.json_str_array(tri.2))
+    if !url.is_empty() {
+        let resp = run_curl(url.clone(), timeout_s, true, [])
+        b.push_str(",\"url_check\":{\"url\":")
+        uncover.util.push_json_str(mut b, url.clone())
+        b.push_str(",\"http_status\":")
+        b.push_u64(resp.http_code)
+        b.push_str(",\"retrieval_status\":")
+        uncover.util.push_json_str(mut b, resp.retrieval_status)
+        b.push_str("}")
+        let cdx_url = "https://web.archive.org/cdx/search/cdx?url=${uncover.util.url_encode(url)}&output=json&limit=3"
+        let cdx = run_curl(cdx_url, timeout_s, false, [])
+        b.push_str(",\"wayback_cdx_http_status\":")
+        b.push_u64(cdx.http_code)
+    }
+    b.push_str(",\"retrieval_date\":")
+    uncover.util.push_json_str(mut b, uncover.util.iso_today())
+    b.push_str("}")
+    uncover.util.ok_result("network", "triage", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

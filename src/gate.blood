@@ -1,0 +1,480 @@
+namespace uncover.gate
+
+// Stage 2 Pre-Decipherment Feasibility Gate (M06, M07, M08, M14).
+// Pure Blood std: native gzip decompression of bundled 165k ENABLE1 wordlist.
+
+pub fn run_gate(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
+    if subcmd == "cipher" { return cmd_gate_cipher(argv) }
+    if subcmd == "script" { return cmd_gate_script(argv) }
+    if subcmd == "cross-modal" { return cmd_gate_cross_modal(argv) }
+    uncover.util.err_result(2, "FEASIBILITY", "gate ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown gate subcommand '${subcmd}'.", "Use cipher, script, or cross-modal.")
+}
+
+priv fn load_wordlist_words(explicit: str) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Env } {
+    let chosen = if !explicit.is_empty() {
+        explicit.clone()
+    } else {
+        uncover.util.locate_wordlist() ?? ""
+    }
+    if chosen.is_empty() { return ("", []) }
+    let raw = uncover.util.read_bytes_opt(chosen) ?? []
+    if raw.is_empty() { return ("", []) }
+    let v = raw.view_of()
+    let txt_bytes: Vec<u8> = if v.len >= 2 && v[0] == 31u8 && v[1] == 139u8 {
+        let dec = try std.compress.gzip.decompress(v, 16777216)
+        match dec {
+            .Ok(b) => b
+            .Err(_) => return ("", [])
+        }
+    } else {
+        raw
+    }
+    let text = (try std.text.from_utf8(txt_bytes)).ok() ?? ""
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let w = line.trim()
+        if w.len() >= 2 && w.len() <= 14 {
+            out.push(w)
+        }
+    }
+    (chosen, out)
+}
+
+priv fn extract_nonspace_chars(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let b0 = text.byte(i)
+        let cp: u32 = 0
+        let step: u64 = 1
+        if b0 < 128u8 {
+            cp = b0.to_u32()
+            step = 1
+        } else if (b0 & 224u8) == 192u8 && i + 1 < n {
+            cp = ((b0 & 31u8).to_u32() << 6u32) | (text.byte(i + 1) & 63u8).to_u32()
+            step = 2
+        } else if (b0 & 240u8) == 224u8 && i + 2 < n {
+            cp = ((b0 & 15u8).to_u32() << 12u32)
+                | ((text.byte(i + 1) & 63u8).to_u32() << 6u32)
+                | (text.byte(i + 2) & 63u8).to_u32()
+            step = 3
+        } else if (b0 & 248u8) == 240u8 && i + 3 < n {
+            cp = ((b0 & 7u8).to_u32() << 18u32)
+                | ((text.byte(i + 1) & 63u8).to_u32() << 12u32)
+                | ((text.byte(i + 2) & 63u8).to_u32() << 6u32)
+                | (text.byte(i + 3) & 63u8).to_u32()
+            step = 4
+        } else {
+            cp = b0.to_u32()
+            step = 1
+        }
+        if cp != 32u32 && cp != 10u32 && cp != 13u32 && cp != 9u32 {
+            out.push(cp)
+        }
+        i += step
+    }
+    out
+}
+
+priv fn check_pattern_homophonic(syms: Vec<u32>, word: str) -> bool {
+    if syms.len() != word.len() { return false }
+    let sym_to_ch: Map<u32, u8> = Map.new()
+    for i in 0..syms.len() {
+        let s = syms[i]
+        let c = word.byte(i)
+        if sym_to_ch.lookup(s) is .Some(prev) {
+            if prev != c { return false }
+        } else {
+            sym_to_ch.insert(s, c)
+        }
+    }
+    true
+}
+
+priv fn check_pattern_bijective(syms: Vec<u32>, word: str) -> bool {
+    if syms.len() != word.len() { return false }
+    let sym_to_ch: Map<u32, u8> = Map.new()
+    let ch_to_sym: Map<u8, u32> = Map.new()
+    for i in 0..syms.len() {
+        let s = syms[i]
+        let c = word.byte(i)
+        if sym_to_ch.lookup(s) is .Some(prev) {
+            if prev != c { return false }
+        } else {
+            sym_to_ch.insert(s, c)
+        }
+        if ch_to_sym.lookup(c) is .Some(prev_s) {
+            if prev_s != s { return false }
+        } else {
+            ch_to_sym.insert(c, s)
+        }
+    }
+    true
+}
+
+priv fn log2_fact(n: u64) -> f64 {
+    let s: f64 = 0.0
+    for i in 2..(n + 1) {
+        s += std.f64.log2(i.to_f64())
+    }
+    s
+}
+
+priv fn cmd_gate_cipher(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let text = p.get_or("--text", "")
+    if text.is_empty() && !inp.is_empty() {
+        text = match uncover.util.read_text_opt(inp) {
+            .Some(t) => t
+            .None => return uncover.util.err_result(2, "FEASIBILITY", "gate cipher", "file_not_found", "user_input", true, "Cipher file not found: ${inp}", "Verify --input path.")
+        }
+    }
+    if text.trim().is_empty() {
+        return uncover.util.err_result(2, "FEASIBILITY", "gate cipher", "invalid_arguments", "user_input", true, "Provide --input <file> or --text \"...\".", "Run `uncover schema gate cipher`.")
+    }
+    let model = uncover.util.to_lower_ascii(p.get_or("--cipher-model", "monoalphabetic"))
+    let alpha_sz = uncover.util.parse_u64_or(p.get_or("--alphabet-size", "26"), 26)
+    let wl_arg = p.get_or("--wordlist", "")
+
+    let syms = extract_nonspace_chars(text.trim())
+    let n = syms.len()
+    let freq: Map<u32, u64> = Map.new()
+    for s in syms {
+        freq.insert(s, (freq.lookup(s) ?? 0u64) + 1)
+    }
+    let v_uniq = freq.len()
+    let ic: f64 = 0.0
+    let entropy: f64 = 0.0
+    let chi2: f64 = 0.0
+    if n > 1 {
+        let sum_pairs: f64 = 0.0
+        let exp_c = n.to_f64() / alpha_sz.to_f64()
+        for k in freq.keys_view() {
+            let c = (freq.lookup(k) ?? 0u64).to_f64()
+            sum_pairs += c * (c - 1.0)
+            let prob = c / n.to_f64()
+            if prob > 0.0 { entropy -= prob * std.f64.log2(prob) }
+            let d = c - exp_c
+            if exp_c > 0.0 { chi2 += (d * d) / exp_c }
+        }
+        ic = sum_pairs / (n.to_f64() * (n - 1).to_f64())
+    }
+
+    let redundancy = 3.25
+    let key_bits = if model == "otp" {
+        n.to_f64() * std.f64.log2(alpha_sz.to_f64())
+    } else if model == "homophonic" {
+        // Approximate key entropy for V observed symbols mapped to 26 letters
+        v_uniq.to_f64() * std.f64.log2(alpha_sz.to_f64())
+    } else if model == "vigenere" || model == "polyalphabetic" {
+        8.0 * std.f64.log2(alpha_sz.to_f64())
+    } else {
+        log2_fact(alpha_sz)
+    }
+    let unicity = key_bits / redundancy
+    let margin = if unicity > 0.0 { n.to_f64() / unicity } else { 0.0 }
+
+    // M14 clean-dictionary multi-solution enumeration for short strings (N <= 20)
+    let wl_used: str = ""
+    let ran_m14 = false
+    let one_bij: u64 = 0
+    let one_hom: u64 = 0
+    let two_bij: u64 = 0
+    let two_hom: u64 = 0
+    let sample_bij: Vec<str> = []
+    let sample_hom: Vec<str> = []
+
+    if n >= 4 && n <= 20 {
+        let (wp, words) = load_wordlist_words(wl_arg)
+        if !words.is_empty() {
+            wl_used = wp
+            ran_m14 = true
+            // Group words by length for fast 1-word and 2-word enumeration
+            let by_len: Vec<Vec<str>> = []
+            for _ in 0..21u64 { by_len.push([]) }
+            for w in words {
+                if w.len() <= 20 { by_len[w.len()].push(w.clone()) }
+            }
+            for w in by_len[n] {
+                if check_pattern_homophonic(syms, w) {
+                    one_hom += 1
+                    if sample_hom.len() < 8 { sample_hom.push(uncover.util.to_upper_ascii(w)) }
+                    if check_pattern_bijective(syms, w) {
+                        one_bij += 1
+                        if sample_bij.len() < 8 { sample_bij.push(uncover.util.to_upper_ascii(w)) }
+                    }
+                }
+            }
+            // Two-word split enumeration (capped at 120 matches)
+            for split in 2..(n - 1) {
+                if two_hom >= 120 && two_bij >= 60 { break }
+                let left_syms: Vec<u32> = []
+                for i in 0..split { left_syms.push(syms[i]) }
+                let right_syms: Vec<u32> = []
+                for i in split..n { right_syms.push(syms[i]) }
+                let l_matches: Vec<str> = []
+                for lw in by_len[split] {
+                    if check_pattern_homophonic(left_syms, lw) {
+                        l_matches.push(lw.clone())
+                        if l_matches.len() >= 150 { break }
+                    }
+                }
+                if l_matches.is_empty() { continue }
+                let r_matches: Vec<str> = []
+                for rw in by_len[n - split] {
+                    if check_pattern_homophonic(right_syms, rw) {
+                        r_matches.push(rw.clone())
+                        if r_matches.len() >= 150 { break }
+                    }
+                }
+                for lw in l_matches {
+                    if two_hom >= 120 && two_bij >= 60 { break }
+                    for rw in r_matches {
+                        let combined = "${lw}${rw}"
+                        if check_pattern_homophonic(syms, combined) {
+                            if two_hom < 120 {
+                                two_hom += 1
+                                if sample_hom.len() < 10 {
+                                    sample_hom.push(uncover.util.to_upper_ascii("${lw} ${rw}"))
+                                }
+                            }
+                            if two_bij < 60 && check_pattern_bijective(syms, combined) {
+                                two_bij += 1
+                                if sample_bij.len() < 10 {
+                                    sample_bij.push(uncover.util.to_upper_ascii("${lw} ${rw}"))
+                                }
+                            }
+                            if two_hom >= 120 && two_bij >= 60 { break }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let below_unicity = model == "otp" || margin < 1.25 || (two_hom + one_hom) >= 10 || (two_bij + one_bij) >= 5
+    let verdict = if below_unicity { "STOP_BELOW_UNICITY" } else { "PROCEED_TO_CALIBRATED_SOLVER" }
+    let rationale = if below_unicity {
+        "Length N=${n} is below safe unicity margin (U=${uncover.util.fmt_f64(unicity, 2)}, margin=${uncover.util.fmt_f64(margin, 2)}x) or admits ${two_hom + one_hom}+ competing clean-dictionary decodings. Do NOT claim a unique decryption."
+    } else {
+        "Length N=${n} exceeds unicity U=${uncover.util.fmt_f64(unicity, 2)} (margin=${uncover.util.fmt_f64(margin, 2)}x); proceed to calibrated solver with matched positive & null controls."
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"gate_mode\":\"cipher\",\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"rationale\":")
+    uncover.util.push_json_str(mut b, rationale)
+    b.push_str(",\"cipher_model\":")
+    uncover.util.push_json_str(mut b, model)
+    b.push_str(",\"metrics\":{\"length_N\":")
+    b.push_u64(n)
+    b.push_str(",\"unique_symbols_V\":")
+    b.push_u64(v_uniq)
+    b.push_str(",\"friedman_ic\":")
+    b.push_str(uncover.util.fmt_f64(ic, 5))
+    b.push_str(",\"unigram_entropy_bits\":")
+    b.push_str(uncover.util.fmt_f64(entropy, 4))
+    b.push_str(",\"uniformity_chi2\":")
+    b.push_str(uncover.util.fmt_f64(chi2, 2))
+    b.push_str(",\"key_entropy_bits\":")
+    b.push_str(uncover.util.fmt_f64(key_bits, 2))
+    b.push_str(",\"shannon_unicity_distance\":")
+    b.push_str(uncover.util.fmt_f64(unicity, 2))
+    b.push_str(",\"unicity_margin_ratio\":")
+    b.push_str(uncover.util.fmt_f64(margin, 3))
+    b.push_str("},\"multi_solution_enumeration\":{\"ran\":")
+    b.push_str(if ran_m14 { "true" } else { "false" })
+    b.push_str(",\"wordlist\":")
+    uncover.util.push_json_str(mut b, wl_used)
+    b.push_str(",\"one_word_bijective_count\":")
+    b.push_u64(one_bij)
+    b.push_str(",\"one_word_homophonic_count\":")
+    b.push_u64(one_hom)
+    b.push_str(",\"two_word_bijective_count_capped\":")
+    b.push_u64(two_bij)
+    b.push_str(",\"two_word_homophonic_count_capped\":")
+    b.push_u64(two_hom)
+    b.push_str(",\"sample_bijective_solutions\":")
+    b.push_str(uncover.util.json_str_array(sample_bij))
+    b.push_str(",\"sample_homophonic_solutions\":")
+    b.push_str(uncover.util.json_str_array(sample_hom))
+    b.push_str("}}")
+    uncover.util.ok_result("FEASIBILITY", "gate cipher", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ---------------------------------------------------------------------------
+// Script Feasibility Gate (Deduplication, M06 Permutation-Null Conditional Entropy, M07)
+// ---------------------------------------------------------------------------
+
+priv fn cond_entropy(tokens: Vec<u64>) -> f64 {
+    if tokens.len() < 2 { return 0.0 }
+    let uni: Map<u64, u64> = Map.new()
+    let bi: Map<u64, u64> = Map.new()
+    let n_pairs = tokens.len() - 1
+    for i in 0..n_pairs {
+        let a = tokens[i]
+        let b = tokens[i + 1]
+        uni.insert(a, (uni.lookup(a) ?? 0u64) + 1)
+        let key = (a << 32u64) | b
+        bi.insert(key, (bi.lookup(key) ?? 0u64) + 1)
+    }
+    let h_bi: f64 = 0.0
+    for k in bi.keys_view() {
+        let c = (bi.lookup(k) ?? 0u64).to_f64()
+        let p = c / n_pairs.to_f64()
+        let a = k >> 32u64
+        let ca = (uni.lookup(a) ?? 1u64).to_f64()
+        let pa = ca / n_pairs.to_f64()
+        h_bi -= p * std.f64.log2(p / pa)
+    }
+    h_bi
+}
+
+priv fn cmd_gate_script(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "FEASIBILITY", "gate script", "file_not_found", "user_input", true, "Corpus file not found: ${inp}", "Pass --input corpus.txt")
+    }
+    let gelb = p.get_or("--gelb-type", "III")
+    let draws = uncover.util.parse_u64_or(p.get_or("--draws", "100"), 100)
+    let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+
+    let seen_lines: Set<str> = Set.new()
+    let raw_lines: u64 = 0
+    let dedup_lines: Vec<str> = []
+    for ln in raw.lines() {
+        let t = ln.trim()
+        if t.is_empty() { continue }
+        raw_lines += 1
+        if seen_lines.insert(t.clone()) { dedup_lines.push(t) }
+    }
+    let vocab: Map<str, u64> = Map.new()
+    let seq: Vec<u64> = []
+    for ln in dedup_lines {
+        for tok in ln.split(" ") {
+            let tk = tok.trim()
+            if tk.is_empty() { continue }
+            let id = match vocab.lookup(tk) {
+                .Some(existing) => existing
+                .None => {
+                    let nid = vocab.len()
+                    vocab.insert(tk.clone(), nid)
+                    nid
+                }
+            }
+            seq.push(id)
+        }
+    }
+    let h_obs = cond_entropy(seq)
+    let rng = uncover.util.Rng.from_seed(seed)
+    let null_sum: f64 = 0.0
+    let cap_draws = if draws > 500 { 500 } else { draws }
+    let shuf: Vec<u64> = seq.clone()
+    for _ in 0..cap_draws {
+        if shuf.len() > 1 {
+            let i = shuf.len() - 1
+            while i > 0 {
+                let j = rng.next_bound(i + 1)
+                let tmp = shuf[i]
+                shuf[i] = shuf[j]
+                shuf[j] = tmp
+                i -= 1
+            }
+        }
+        null_sum += cond_entropy(shuf)
+    }
+    let h_null = if cap_draws > 0 { null_sum / cap_draws.to_f64() } else { h_obs }
+    let drop_pct = if h_null > 0.0 { ((h_null - h_obs) / h_null) * 100.0 } else { 0.0 }
+
+    let verdict = if seq.len() < 50 {
+        "STOP_INSUFFICIENT_CORPUS_BELOW_50_TOKENS"
+    } else if drop_pct < 2.0 {
+        "STOP_NON_LINGUISTIC_SIGNAL"
+    } else if gelb == "III" || gelb == "II" {
+        "PROCEED_STRUCTURAL_AND_ACCOUNTING_ONLY"
+    } else {
+        "PROCEED_WITH_PHONETIC_CONTROLS"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"gate_mode\":\"script\",\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"gelb_type\":")
+    uncover.util.push_json_str(mut b, gelb)
+    b.push_str(",\"raw_lines\":")
+    b.push_u64(raw_lines)
+    b.push_str(",\"deduplicated_lines\":")
+    b.push_u64(dedup_lines.len())
+    b.push_str(",\"token_count\":")
+    b.push_u64(seq.len())
+    b.push_str(",\"unique_types\":")
+    b.push_u64(vocab.len())
+    b.push_str(",\"observed_cond_entropy_bits\":")
+    b.push_str(uncover.util.fmt_f64(h_obs, 4))
+    b.push_str(",\"permutation_null_cond_entropy_bits\":")
+    b.push_str(uncover.util.fmt_f64(h_null, 4))
+    b.push_str(",\"entropy_drop_pct\":")
+    b.push_str(uncover.util.fmt_f64(drop_pct, 3))
+    b.push_str(",\"vinca_non_linguistic_anchor_pct\":0.58}")
+    uncover.util.ok_result("FEASIBILITY", "gate script", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_gate_cross_modal(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "FEASIBILITY", "gate cross-modal", "file_not_found", "user_input", true, "Pairs JSON not found: ${inp}", "Run `uncover schema gate cross-modal`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "FEASIBILITY", "gate cross-modal", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let cx: Map<str, u64> = Map.new()
+    let cy: Map<str, u64> = Map.new()
+    let cxy: Map<str, u64> = Map.new()
+    let n: u64 = 0
+    if root.get_view("pairs") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let x = uncover.util.json_get_str(obj, "x", "")
+                let y = uncover.util.json_get_str(obj, "y", "")
+                if !x.is_empty() && !y.is_empty() {
+                    n += 1
+                    cx.insert(x.clone(), (cx.lookup(x) ?? 0u64) + 1)
+                    cy.insert(y.clone(), (cy.lookup(y) ?? 0u64) + 1)
+                    let k = "${x}\t${y}"
+                    cxy.insert(k.clone(), (cxy.lookup(k) ?? 0u64) + 1)
+                }
+            }
+        }
+    }
+    let mi: f64 = 0.0
+    if n > 0 {
+        let nf = n.to_f64()
+        for k in cxy.keys_view() {
+            let parts = k.split("\t")
+            if parts.len() == 2 {
+                let pxy = (cxy.lookup(k) ?? 0u64).to_f64() / nf
+                let px = (cx.lookup(parts[0]) ?? 1u64).to_f64() / nf
+                let py = (cy.lookup(parts[1]) ?? 1u64).to_f64() / nf
+                if pxy > 0.0 { mi += pxy * std.f64.log2(pxy / (px * py)) }
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"gate_mode\":\"cross-modal\",\"verdict\":")
+    uncover.util.push_json_str(mut b, if mi > 0.15 { "CROSS_MODAL_SIGNAL_DETECTED" } else { "NO_SIGNIFICANT_CROSS_MODAL_MI" })
+    b.push_str(",\"pair_count\":")
+    b.push_u64(n)
+    b.push_str(",\"mutual_information_bits\":")
+    b.push_str(uncover.util.fmt_f64(mi, 5))
+    b.push_byte('}')
+    uncover.util.ok_result("FEASIBILITY", "gate cross-modal", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

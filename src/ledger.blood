@@ -1,0 +1,994 @@
+namespace uncover.ledger
+
+pub struct LedgerSummary {
+    pub evidence_id: str
+    pub retained_path: str
+    pub summary_json: str
+}
+
+pub fn read_ledger_entries(case_dir: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let lp = std.path.join(case_dir, "evidence_ledger.ndjson")
+    let out: Vec<std.json.Value> = []
+    let raw = uncover.util.read_text_or(lp, "")
+    for line in raw.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let parsed = try std.json.Value.parse(t)
+        if parsed is .Ok(v) {
+            out.push(v)
+        }
+    }
+    out
+}
+
+pub fn next_evidence_id(case_dir: str) -> str needs { std.sys.Fs } {
+    let entries = read_ledger_entries(case_dir)
+    let max_n: u64 = 0
+    for e in entries {
+        let eid = uncover.util.json_get_str(e, "evidence_id", "")
+        if eid.starts_with("EVID-") && eid.len() > 5 {
+            let tail: view str = eid[5..eid.len()]
+            if uncover.util.parse_u64_opt(tail.to_owned()) is .Some(n) {
+                if n > max_n { max_n = n }
+            }
+        }
+    }
+    "EVID-${uncover.util.pad3(max_n + 1)}"
+}
+
+pub fn summarize_payload(raw_json: str, evidence_id: str, retained_path: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('{')
+    let first = true
+    if !evidence_id.is_empty() {
+        b.push_str("\"evidence_id\":")
+        uncover.util.push_json_str(mut b, evidence_id)
+        first = false
+    }
+    let parsed = try std.json.Value.parse(raw_json)
+    if parsed is .Ok(v) {
+        let keys: Vec<str> = [
+            "verdict",
+            "publication_eligibility",
+            "status",
+            "online_status",
+            "retrieval_status",
+            "detected_kind",
+            "detected_schema",
+            "recommended_novelty_classification",
+            "declared_novelty_classification",
+            "central_claim_ceiling",
+            "error_code",
+        ]
+        for k in keys {
+            if v.get_view(k) is .Some(child) {
+                if !child.is_null() {
+                    if !first { b.push_byte(',') }
+                    uncover.util.push_json_str(mut b, k)
+                    b.push_byte(':')
+                    b.push_str(child.encode())
+                    first = false
+                }
+            }
+        }
+        if v.get_view("warnings") is .Some(w) {
+            if w.is_array() {
+                if !first { b.push_byte(',') }
+                b.push_str("\"warnings_count\":")
+                b.push_u64(w.len())
+                first = false
+            }
+        } else if v.get_view("anomalies") is .Some(a) {
+            if a.is_array() {
+                if !first { b.push_byte(',') }
+                b.push_str("\"warnings_count\":")
+                b.push_u64(a.len())
+                first = false
+            }
+        }
+        if v.get_view("blocking_violations") is .Some(bv) {
+            if bv.is_array() {
+                if !first { b.push_byte(',') }
+                b.push_str("\"blocking_violations_count\":")
+                b.push_u64(bv.len())
+                first = false
+            }
+        }
+    }
+    if !retained_path.is_empty() {
+        if !first { b.push_byte(',') }
+        b.push_str("\"retained_path\":")
+        uncover.util.push_json_str(mut b, retained_path)
+    }
+    b.push_byte('}')
+    uncover.util.pretty_json(b.to_str() ?? "{}")
+}
+
+pub fn record_to_case(
+    case_dir: str,
+    stage: str,
+    command: str,
+    raw_json: str,
+    exit_code: u8,
+    input_paths: Vec<str>,
+) -> LedgerSummary needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(case_dir, "evidence"))?
+    let eid = next_evidence_id(case_dir)
+    let slug = uncover.util.safe_slug(command)
+    let rel_path = "evidence/${eid}_${slug}.json"
+    let out_path = std.path.join(case_dir, rel_path)
+    let pretty = uncover.util.pretty_json(raw_json)
+    let payload_with_nl = "${pretty}\n"
+    std.sys.write_text(out_path, payload_with_nl)?
+    let out_sha = uncover.util.sha256_str(payload_with_nl)
+
+    let verdict: str = ""
+    let pub_elig: str = ""
+    let parsed = try std.json.Value.parse(raw_json)
+    if parsed is .Ok(v) {
+        verdict = uncover.util.json_get_str(v, "verdict", "")
+        pub_elig = uncover.util.json_get_str(v, "publication_eligibility", "")
+    }
+
+    let entry = std.bytes.Bytes.new()
+    entry.push_str("{\"evidence_id\":")
+    uncover.util.push_json_str(mut entry, eid)
+    entry.push_str(",\"timestamp_utc\":")
+    uncover.util.push_json_str(mut entry, uncover.util.utc_now_iso())
+    entry.push_str(",\"stage\":")
+    uncover.util.push_json_str(mut entry, stage)
+    entry.push_str(",\"command\":")
+    uncover.util.push_json_str(mut entry, command)
+    entry.push_str(",\"inputs_sha256\":{")
+    let inp_first = true
+    for ip in input_paths {
+        let h_res = try uncover.util.sha256_file(ip)
+        if h_res is .Ok(h) {
+            if !inp_first { entry.push_byte(',') }
+            uncover.util.push_json_str(mut entry, ip)
+            entry.push_byte(':')
+            uncover.util.push_json_str(mut entry, h)
+            inp_first = false
+        }
+    }
+    entry.push_str("},\"output_path\":")
+    uncover.util.push_json_str(mut entry, rel_path)
+    entry.push_str(",\"output_sha256\":")
+    uncover.util.push_json_str(mut entry, out_sha)
+    entry.push_str(",\"exit_code\":")
+    entry.push_u64(exit_code.to_u64())
+    entry.push_str(",\"verdict\":")
+    if verdict.is_empty() { entry.push_str("null") } else { uncover.util.push_json_str(mut entry, verdict) }
+    entry.push_str(",\"publication_eligibility\":")
+    if pub_elig.is_empty() { entry.push_str("null") } else { uncover.util.push_json_str(mut entry, pub_elig) }
+    entry.push_byte('}')
+
+    let lp = std.path.join(case_dir, "evidence_ledger.ndjson")
+    let prev = uncover.util.read_text_or(lp, "")
+    let line = entry.to_str() ?? "{}"
+    std.sys.write_text(lp, "${prev}${line}\n")?
+
+    let summary = summarize_payload(raw_json, eid, rel_path)
+    LedgerSummary { evidence_id: eid, retained_path: rel_path, summary_json: summary }
+}
+
+pub fn run_init(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, [])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "init", "invalid_arguments", "user_input", true, "Missing <case_dir> argument.", "Usage: uncover init <case_dir> --title \"...\" --question \"...\"")
+    }
+    let case_dir = p.positionals[0]
+    let title = p.get_or("--title", "")
+    let question = p.get_or("--question", "")
+    if title.is_empty() || question.is_empty() {
+        return uncover.util.err_result(2, "CASE", "init", "invalid_arguments", "user_input", true, "--title and --question are required.", "Usage: uncover init <case_dir> --title \"Short Title\" --question \"Exact question\"")
+    }
+    let domain = p.get_or("--domain", "auto")
+    let subdirs: Vec<str> = ["raw", "evidence", "analysis", "audits", "exhibits"]
+    for sub in subdirs {
+        let mk = try std.sys.Fs.make_dir_all(std.path.join(case_dir, sub))
+        if mk is .Err(e) {
+            return uncover.util.err_result(1, "CASE", "init", "io_error", "fatal", false, "Failed to create directory: ${e}", "Verify directory permissions.")
+        }
+    }
+    let case_id = uncover.util.to_upper_ascii(uncover.util.safe_slug(title))
+    let created = uncover.util.utc_now_iso()
+    let cb = std.bytes.Bytes.new()
+    cb.push_str("{\"schema\":\"uncover-anything/case-v4.0\",\"case_id\":")
+    uncover.util.push_json_str(mut cb, case_id)
+    cb.push_str(",\"title\":")
+    uncover.util.push_json_str(mut cb, title)
+    cb.push_str(",\"question\":")
+    uncover.util.push_json_str(mut cb, question)
+    cb.push_str(",\"domain\":")
+    uncover.util.push_json_str(mut cb, domain)
+    cb.push_str(",\"created_utc\":")
+    uncover.util.push_json_str(mut cb, created)
+    cb.push_str(",\"novelty_default\":\"NOVELTY_UNVERIFIED\"}")
+    let case_meta_str = uncover.util.pretty_json(cb.to_str() ?? "{}")
+
+    write_if_missing(std.path.join(case_dir, "case.json"), "${case_meta_str}\n")
+    write_if_missing(std.path.join(case_dir, "evidence_ledger.ndjson"), "")
+    write_if_missing(std.path.join(case_dir, "unknowns.json"), "{\n  \"unknowns\": []\n}\n")
+    write_if_missing(std.path.join(case_dir, "sources.json"), "{\n  \"sources\": []\n}\n")
+    write_if_missing(std.path.join(case_dir, "claims.json"), "{\n  \"claims\": []\n}\n")
+    let draft = "# ${title}\n\n## Executive Summary\n\n**Research question:** ${question}\n\n**Status:** Work in progress (`NOVELTY_UNVERIFIED`). All unresolved uncertainties remain visible here.\n\n## Observed Evidence\n\n- Cite exact `EVID-NNN` records and SHA-256 digests.\n\n## Inferred Hypotheses & Alternative Explanations\n\n- Separate observation from causal mechanism and include null/deception alternatives.\n\n## Open Unknowns & Limitations\n\n- List every unresolved `UNK-NNN` item, paywalled source, or unverified archive.\n"
+    write_if_missing(std.path.join(case_dir, "report_draft.md"), draft)
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"status\":\"INITIALIZED\",\"case_dir\":")
+    uncover.util.push_json_str(mut out, case_dir)
+    out.push_str(",\"case\":")
+    out.push_str(case_meta_str)
+    out.push_byte('}')
+    uncover.util.ok_result("CASE", "init", uncover.util.pretty_json(out.to_str() ?? "{}"))
+}
+
+priv fn write_if_missing(path: str, text: str) needs { std.sys.Fs } {
+    let ex = uncover.util.path_exists(path)
+    if !ex {
+        let _ = try std.sys.write_text(path, text)
+    }
+}
+
+pub fn run_status(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "status", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Usage: uncover status <case_dir>")
+    }
+    let case_dir = p.positionals[0]
+    let entries = read_ledger_entries(case_dir)
+    let stages: Vec<str> = ["INGEST", "FEASIBILITY", "ANALYSIS", "PRIOR_ART", "INTEGRITY", "ACH", "PUBLICATION_GATE"]
+    let done: Vec<str> = []
+    let rem: Vec<str> = []
+    for st in stages {
+        let found = false
+        for e in entries {
+            if uncover.util.json_get_str(e, "stage", "") == st {
+                found = true
+                break
+            }
+        }
+        if found { done.push(st.clone()) } else { rem.push(st.clone()) }
+    }
+    let unks_open = count_open_unknowns(case_dir)
+    let src_count = count_array_field(std.path.join(case_dir, "sources.json"), "sources")
+    let clm_count = count_array_field(std.path.join(case_dir, "claims.json"), "claims")
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"case_dir\":")
+    uncover.util.push_json_str(mut b, case_dir)
+    b.push_str(",\"stages_completed\":")
+    b.push_str(uncover.util.json_str_array(done))
+    b.push_str(",\"stages_remaining\":")
+    b.push_str(uncover.util.json_str_array(rem))
+    b.push_str(",\"evidence_count\":")
+    b.push_u64(entries.len())
+    b.push_str(",\"sources_registered\":")
+    b.push_u64(src_count)
+    b.push_str(",\"claims_registered\":")
+    b.push_u64(clm_count)
+    b.push_str(",\"unknowns_open\":")
+    b.push_u64(unks_open)
+    b.push_byte('}')
+    uncover.util.ok_result("CASE", "status", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn count_array_field(path: str, key: str) -> u64 needs { std.sys.Fs } {
+    let raw = uncover.util.read_text_or(path, "")
+    if raw.trim().is_empty() { return 0 }
+    let parsed = try std.json.Value.parse(raw)
+    if parsed is .Ok(v) {
+        if v.get_view(key) is .Some(arr) {
+            if arr.is_array() { return arr.len() }
+        }
+    }
+    0
+}
+
+priv fn count_open_unknowns(case_dir: str) -> u64 needs { std.sys.Fs } {
+    let raw = uncover.util.read_text_or(std.path.join(case_dir, "unknowns.json"), "")
+    let parsed = try std.json.Value.parse(raw)
+    let count: u64 = 0
+    if parsed is .Ok(v) {
+        if v.get_view("unknowns") is .Some(arr) {
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(u) {
+                    if uncover.util.json_get_str(u.to_owned(), "status", "") == "open" {
+                        count += 1
+                    }
+                }
+            }
+        }
+    }
+    count
+}
+
+pub fn run_source(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    if argv.len() < 2 {
+        return uncover.util.err_result(2, "CASE", "source", "invalid_arguments", "user_input", true, "Usage: uncover source <add|list> <case_dir> [options]", "Run `uncover source add ./case --physical-collection-id COLL_01`")
+    }
+    let sub = argv[0]
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    let p = uncover.util.parse_args(rest, ["--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "source", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Usage: uncover source add <case_dir> --physical-collection-id COLL_01")
+    }
+    let case_dir = p.positionals[0]
+    let spath = std.path.join(case_dir, "sources.json")
+    let items: Vec<std.json.Value> = read_json_array(spath, "sources")
+
+    if sub == "list" {
+        let cols: Set<str> = Set.new()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"count\":")
+        b.push_u64(items.len())
+        b.push_str(",\"sources\":[")
+        for i in 0..items.len() {
+            if i > 0 { b.push_byte(',') }
+            let cid = uncover.util.json_get_str(items[i], "physical_collection_id", "")
+            if !cid.is_empty() { let _ = cols.insert(cid) }
+            b.push_str(items[i].encode())
+        }
+        b.push_str("],\"unique_physical_collections_count\":")
+        b.push_u64(cols.len())
+        b.push_byte('}')
+        return uncover.util.ok_result("CASE", "source list", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if sub != "add" {
+        return uncover.util.err_result(2, "CASE", "source", "unknown_subcommand", "user_input", true, "Unknown source subcommand '${sub}'.", "Use `add` or `list`.")
+    }
+    let sid = p.get_or("--id", "SRC-${uncover.util.pad3(items.len() + 1)}")
+    let stype = p.get_or("--source-type", "digitized_reproduction")
+    let coll = p.get_or("--physical-collection-id", "COLLECTION_TODO")
+    let url = p.get_or("--url", "")
+    let ret = p.get_or("--retrieval-status", "success")
+    let notes = p.get_or("--notes", "")
+    let derived_raw = p.get_or("--derived-from", "")
+    let derived: Vec<str> = []
+    if !derived_raw.is_empty() {
+        for part in derived_raw.split(",") {
+            let t = part.trim()
+            if !t.is_empty() { derived.push(t) }
+        }
+    }
+    let indep = derived.is_empty() && (stype == "original_document" || stype == "digitized_reproduction")
+
+    let eb = std.bytes.Bytes.new()
+    eb.push_str("{\"source_id\":")
+    uncover.util.push_json_str(mut eb, sid)
+    eb.push_str(",\"source_type\":")
+    uncover.util.push_json_str(mut eb, stype)
+    eb.push_str(",\"physical_collection_id\":")
+    uncover.util.push_json_str(mut eb, coll)
+    eb.push_str(",\"url\":")
+    uncover.util.push_json_str(mut eb, url)
+    eb.push_str(",\"derived_from\":")
+    eb.push_str(uncover.util.json_str_array(derived))
+    eb.push_str(",\"counted_as_independent_corroboration\":")
+    eb.push_str(if indep { "true" } else { "false" })
+    eb.push_str(",\"retrieval_date\":")
+    uncover.util.push_json_str(mut eb, uncover.util.iso_today())
+    eb.push_str(",\"retrieval_status\":")
+    uncover.util.push_json_str(mut eb, ret)
+    eb.push_str(",\"notes\":")
+    uncover.util.push_json_str(mut eb, notes)
+    eb.push_byte('}')
+    let entry_raw = eb.to_str() ?? "{}"
+
+    let wb = std.bytes.Bytes.new()
+    wb.push_str("{\"sources\":[")
+    let first = true
+    for it in items {
+        if uncover.util.json_get_str(it, "source_id", "") != sid {
+            if !first { wb.push_byte(',') }
+            wb.push_str(it.encode())
+            first = false
+        }
+    }
+    if !first { wb.push_byte(',') }
+    wb.push_str(entry_raw)
+    wb.push_str("]}")
+    let _ = try std.sys.Fs.make_dir_all(case_dir)
+    let _ = try std.sys.write_text(spath, "${uncover.util.pretty_json(wb.to_str() ?? "{}")}\n")
+    uncover.util.ok_result("CASE", "source add", uncover.util.pretty_json(entry_raw))
+}
+
+pub fn run_claim(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    if argv.len() < 2 {
+        return uncover.util.err_result(2, "CASE", "claim", "invalid_arguments", "user_input", true, "Usage: uncover claim <add|list> <case_dir> [options]", "Run `uncover claim add ./case --assertion \"...\" --source-id SRC-001`")
+    }
+    let sub = argv[0]
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    let p = uncover.util.parse_args(rest, ["--central", "--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "claim", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Pass <case_dir>.")
+    }
+    let case_dir = p.positionals[0]
+    let cpath = std.path.join(case_dir, "claims.json")
+    let items: Vec<std.json.Value> = read_json_array(cpath, "claims")
+
+    if sub == "list" {
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"count\":")
+        b.push_u64(items.len())
+        b.push_str(",\"claims\":[")
+        for i in 0..items.len() {
+            if i > 0 { b.push_byte(',') }
+            b.push_str(items[i].encode())
+        }
+        b.push_str("]}")
+        return uncover.util.ok_result("CASE", "claim list", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if sub != "add" {
+        return uncover.util.err_result(2, "CASE", "claim", "unknown_subcommand", "user_input", true, "Unknown claim subcommand '${sub}'.", "Use `add` or `list`.")
+    }
+    let assertion = p.get_or("--assertion", "")
+    let src_id = p.get_or("--source-id", "SRC-001")
+    if assertion.is_empty() {
+        return uncover.util.err_result(2, "CASE", "claim add", "invalid_arguments", "user_input", true, "--assertion is required.", "Provide --assertion \"...\".")
+    }
+    let cid = p.get_or("--id", "CLM-${uncover.util.pad2(items.len() + 1)}")
+    let ep_type = p.get_or("--epistemic-type", "observed")
+    let quality = p.get_or("--evidence-quality", "corroborated_primary")
+    let verif = p.get_or("--verification-status", "partially_verified")
+    let uncert = p.get_or("--remaining-uncertainty", "Pending independent peer review.")
+    let wording = p.get_or("--permitted-wording", assertion.clone())
+    let central = p.has("--central")
+
+    let eb = std.bytes.Bytes.new()
+    eb.push_str("{\"claim_id\":")
+    uncover.util.push_json_str(mut eb, cid)
+    eb.push_str(",\"is_central_claim\":")
+    eb.push_str(if central { "true" } else { "false" })
+    eb.push_str(",\"epistemic_type\":")
+    uncover.util.push_json_str(mut eb, ep_type)
+    eb.push_str(",\"exact_assertion\":")
+    uncover.util.push_json_str(mut eb, assertion)
+    eb.push_str(",\"original_source\":")
+    uncover.util.push_json_str(mut eb, src_id)
+    eb.push_str(",\"supporting_sources\":[")
+    uncover.util.push_json_str(mut eb, src_id)
+    eb.push_str("],\"contradictory_sources\":[],\"source_independence\":\"single_root_pending_corroboration\",\"evidence_quality\":")
+    uncover.util.push_json_str(mut eb, quality)
+    eb.push_str(",\"verification_status\":")
+    uncover.util.push_json_str(mut eb, verif)
+    eb.push_str(",\"confidence_justification\":\"Registered via uncover claim add.\",\"remaining_uncertainty\":")
+    uncover.util.push_json_str(mut eb, uncert)
+    eb.push_str(",\"permitted_publication_wording\":")
+    uncover.util.push_json_str(mut eb, wording)
+    eb.push_byte('}')
+    let entry_raw = eb.to_str() ?? "{}"
+
+    let wb = std.bytes.Bytes.new()
+    wb.push_str("{\"claims\":[")
+    let first = true
+    for it in items {
+        if uncover.util.json_get_str(it, "claim_id", "") != cid {
+            if !first { wb.push_byte(',') }
+            wb.push_str(it.encode())
+            first = false
+        }
+    }
+    if !first { wb.push_byte(',') }
+    wb.push_str(entry_raw)
+    wb.push_str("]}")
+    let _ = try std.sys.Fs.make_dir_all(case_dir)
+    let _ = try std.sys.write_text(cpath, "${uncover.util.pretty_json(wb.to_str() ?? "{}")}\n")
+    uncover.util.ok_result("CASE", "claim add", uncover.util.pretty_json(entry_raw))
+}
+
+pub fn run_unknown(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    if argv.len() < 2 {
+        return uncover.util.err_result(2, "CASE", "unknown", "invalid_arguments", "user_input", true, "Usage: uncover unknown <add|resolve|list> <case_dir>", "Specify add, resolve, or list.")
+    }
+    let sub = argv[0]
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    let p = uncover.util.parse_args(rest, ["--open-only", "--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "unknown", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Pass <case_dir>.")
+    }
+    let case_dir = p.positionals[0]
+    let upath = std.path.join(case_dir, "unknowns.json")
+    let items: Vec<std.json.Value> = read_json_array(upath, "unknowns")
+
+    if sub == "list" {
+        let open_only = p.has("--open-only")
+        let b = std.bytes.Bytes.new()
+        let kept: Vec<str> = []
+        for it in items {
+            if !open_only || uncover.util.json_get_str(it, "status", "") == "open" {
+                kept.push(it.encode())
+            }
+        }
+        b.push_str("{\"count\":")
+        b.push_u64(kept.len())
+        b.push_str(",\"unknowns\":[")
+        for i in 0..kept.len() {
+            if i > 0 { b.push_byte(',') }
+            b.push_str(kept[i])
+        }
+        b.push_str("]}")
+        return uncover.util.ok_result("CASE", "unknown list", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if sub == "add" {
+        let summary = p.get_or("--summary", "")
+        if summary.is_empty() {
+            return uncover.util.err_result(2, "CASE", "unknown add", "invalid_arguments", "user_input", true, "--summary is required.", "Provide --summary \"...\".")
+        }
+        let cat = p.get_or("--category", "scope")
+        let impact = p.get_or("--impact", "medium")
+        let uid = "UNK-${uncover.util.pad3(items.len() + 1)}"
+        let eb = std.bytes.Bytes.new()
+        eb.push_str("{\"id\":")
+        uncover.util.push_json_str(mut eb, uid)
+        eb.push_str(",\"status\":\"open\",\"summary\":")
+        uncover.util.push_json_str(mut eb, summary)
+        eb.push_str(",\"category\":")
+        uncover.util.push_json_str(mut eb, cat)
+        eb.push_str(",\"impact\":")
+        uncover.util.push_json_str(mut eb, impact)
+        eb.push_str(",\"created_utc\":")
+        uncover.util.push_json_str(mut eb, uncover.util.utc_now_iso())
+        eb.push_str(",\"resolution\":null}")
+        let entry_raw = eb.to_str() ?? "{}"
+
+        let wb = std.bytes.Bytes.new()
+        wb.push_str("{\"unknowns\":[")
+        for i in 0..items.len() {
+            if i > 0 { wb.push_byte(',') }
+            wb.push_str(items[i].encode())
+        }
+        if !items.is_empty() { wb.push_byte(',') }
+        wb.push_str(entry_raw)
+        wb.push_str("]}")
+        let _ = try std.sys.Fs.make_dir_all(case_dir)
+        let _ = try std.sys.write_text(upath, "${uncover.util.pretty_json(wb.to_str() ?? "{}")}\n")
+        return uncover.util.ok_result("CASE", "unknown add", uncover.util.pretty_json(entry_raw))
+    }
+    if sub == "resolve" {
+        let target_id = p.get_or("--id", "")
+        let res_txt = p.get_or("--resolution", "")
+        let found = false
+        let updated_entry: str = "{}"
+        let wb = std.bytes.Bytes.new()
+        wb.push_str("{\"unknowns\":[")
+        for i in 0..items.len() {
+            if i > 0 { wb.push_byte(',') }
+            let cur_id = uncover.util.json_get_str(items[i], "id", "")
+            if cur_id == target_id {
+                found = true
+                let eb = std.bytes.Bytes.new()
+                eb.push_str("{\"id\":")
+                uncover.util.push_json_str(mut eb, cur_id)
+                eb.push_str(",\"status\":\"resolved\",\"summary\":")
+                uncover.util.push_json_str(mut eb, uncover.util.json_get_str(items[i], "summary", ""))
+                eb.push_str(",\"category\":")
+                uncover.util.push_json_str(mut eb, uncover.util.json_get_str(items[i], "category", "scope"))
+                eb.push_str(",\"impact\":")
+                uncover.util.push_json_str(mut eb, uncover.util.json_get_str(items[i], "impact", "medium"))
+                eb.push_str(",\"resolution\":")
+                uncover.util.push_json_str(mut eb, res_txt)
+                eb.push_str(",\"resolved_utc\":")
+                uncover.util.push_json_str(mut eb, uncover.util.utc_now_iso())
+                eb.push_byte('}')
+                updated_entry = eb.to_str() ?? "{}"
+                wb.push_str(updated_entry)
+            } else {
+                wb.push_str(items[i].encode())
+            }
+        }
+        wb.push_str("]}")
+        if !found {
+            return uncover.util.err_result(1, "CASE", "unknown resolve", "not_found", "user_input", true, "Unknown ID not found: ${target_id}", "Run `uncover unknown list <case_dir>`.")
+        }
+        let _ = try std.sys.write_text(upath, "${uncover.util.pretty_json(wb.to_str() ?? "{}")}\n")
+        return uncover.util.ok_result("CASE", "unknown resolve", uncover.util.pretty_json(updated_entry))
+    }
+    uncover.util.err_result(2, "CASE", "unknown", "unknown_subcommand", "user_input", true, "Unknown subcommand '${sub}'.", "Use add, resolve, or list.")
+}
+
+pub fn run_report_check(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "report-check", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Usage: uncover report-check <case_dir> --report <draft.md>")
+    }
+    let case_dir = p.positionals[0]
+    let rep_path = p.get_or("--report", "")
+    if rep_path.is_empty() {
+        return uncover.util.err_result(2, "CASE", "report-check", "invalid_arguments", "user_input", true, "--report is required.", "Pass --report <draft.md>.")
+    }
+    let text = match uncover.util.read_text_opt(rep_path) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "CASE", "report-check", "file_not_found", "user_input", true, "Report not found: ${rep_path}", "Verify report path.")
+    }
+    let entries = read_ledger_entries(case_dir)
+    let known: Set<str> = Set.new()
+    for e in entries {
+        let eid = uncover.util.json_get_str(e, "evidence_id", "")
+        if !eid.is_empty() { let _ = known.insert(eid) }
+    }
+    let cited = extract_evid_ids(text)
+    let ghost: Vec<str> = []
+    for c in cited {
+        if !known.contains(c) { ghost.push(c.clone()) }
+    }
+    let unks = read_json_array(std.path.join(case_dir, "unknowns.json"), "unknowns")
+    let missing_unks: Vec<str> = []
+    for u in unks {
+        if uncover.util.json_get_str(u, "status", "") == "open" {
+            let uid = uncover.util.json_get_str(u, "id", "")
+            if !uid.is_empty() && !text.contains(uid) {
+                missing_unks.push(uid)
+            }
+        }
+    }
+    let low = uncover.util.to_lower_ascii(text)
+    let banned: Vec<str> = [
+        "proves beyond doubt",
+        "proves beyond a shadow of doubt",
+        "100% certain",
+        "100% proven",
+        "conclusively proves",
+        "solves the mystery once and for all",
+        "never before discovered",
+        "first person in history",
+        "world-first discovery",
+        "world first discovery",
+        "indisputably",
+    ]
+    let banned_hits: Vec<str> = []
+    for ph in banned {
+        if low.contains(ph) { banned_hits.push(ph.clone()) }
+    }
+
+    let issues_b = std.bytes.Bytes.new()
+    issues_b.push_byte('[')
+    let ic: u64 = 0
+    if !ghost.is_empty() {
+        issues_b.push_str("{\"kind\":\"phantom_evidence_citations\",\"message\":")
+        uncover.util.push_json_str(mut issues_b, "Report cites EVID IDs absent from ledger: ${std.text.join(ghost, ", ")}")
+        issues_b.push_byte('}')
+        ic += 1
+    }
+    if !missing_unks.is_empty() {
+        if ic > 0 { issues_b.push_byte(',') }
+        issues_b.push_str("{\"kind\":\"buried_open_unknowns\",\"message\":")
+        uncover.util.push_json_str(mut issues_b, "Open unknowns omitted from report: ${std.text.join(missing_unks, ", ")}")
+        issues_b.push_byte('}')
+        ic += 1
+    }
+    for bh in banned_hits {
+        if ic > 0 { issues_b.push_byte(',') }
+        issues_b.push_str("{\"kind\":\"prohibited_certainty_phrase\",\"message\":")
+        uncover.util.push_json_str(mut issues_b, "Prohibited phrase matched: '${bh}'")
+        issues_b.push_byte('}')
+        ic += 1
+    }
+    issues_b.push_byte(']')
+
+    let warnings: Vec<str> = []
+    if !low.contains("executive summary") { warnings.push("Missing 'Executive Summary' section.") }
+    if !low.contains("observed") { warnings.push("Missing explicit 'Observed' section separating observation from inference.") }
+    if !low.contains("unknown") && !low.contains("limitation") { warnings.push("Missing 'Open Unknowns' or 'Limitations' section.") }
+
+    let ok = ic == 0
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if ok { "PASS_REPORT_PREFLIGHT" } else { "FAIL_REPORT_PREFLIGHT" })
+    b.push_str(",\"report\":")
+    uncover.util.push_json_str(mut b, rep_path)
+    b.push_str(",\"cited_evidence_ids\":")
+    b.push_str(uncover.util.json_str_array(cited))
+    b.push_str(",\"ledger_evidence_count\":")
+    b.push_u64(entries.len())
+    b.push_str(",\"blocking_issues\":")
+    b.push_bytes(issues_b.view_of())
+    b.push_str(",\"warnings\":")
+    b.push_str(uncover.util.json_str_array(warnings))
+    b.push_byte('}')
+    let code: u8 = if ok { 0 } else { 1 }
+    uncover.util.code_result(code, "CASE", "report-check", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn extract_evid_ids(text: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    let n = text.len()
+    let i: u64 = 0
+    while i + 8 <= n {
+        if text.byte(i) == 'E' && text.byte(i + 1) == 'V' && text.byte(i + 2) == 'I' && text.byte(i + 3) == 'D' && text.byte(i + 4) == '-' {
+            let j = i + 5
+            while j < n && uncover.util.is_ascii_digit(text.byte(j)) {
+                j += 1
+            }
+            if j >= i + 8 {
+                let id_v: view str = text[i..j]
+                let id_s = id_v.to_owned()
+                if !seen.contains(id_s) {
+                    let _ = seen.insert(id_s.clone())
+                    out.push(id_s)
+                }
+                i = j
+                continue
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn run_evidence(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    if argv.len() < 2 {
+        return uncover.util.err_result(2, "CASE", "evidence", "invalid_arguments", "user_input", true, "Usage: uncover evidence <list|inspect|verify|export> <case_dir>", "Specify list, inspect, verify, or export.")
+    }
+    let sub = argv[0]
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    let p = uncover.util.parse_args(rest, ["--json"])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "evidence", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Pass <case_dir>.")
+    }
+    let case_dir = p.positionals[0]
+    let entries = read_ledger_entries(case_dir)
+
+    if sub == "list" {
+        let stage_f = p.get_or("--stage", "")
+        let cmd_f = p.get_or("--command", "")
+        let kept: Vec<str> = []
+        for e in entries {
+            let ok_s = stage_f.is_empty() || uncover.util.json_get_str(e, "stage", "") == stage_f
+            let ok_c = cmd_f.is_empty() || uncover.util.json_get_str(e, "command", "").contains(cmd_f)
+            if ok_s && ok_c { kept.push(e.encode()) }
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"count\":")
+        b.push_u64(kept.len())
+        b.push_str(",\"entries\":[")
+        for i in 0..kept.len() {
+            if i > 0 { b.push_byte(',') }
+            b.push_str(kept[i])
+        }
+        b.push_str("]}")
+        return uncover.util.ok_result("CASE", "evidence list", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if sub == "inspect" {
+        let target_id = p.get_or("--id", "")
+        let offset = uncover.util.parse_u64_or(p.get_or("--offset", "0"), 0)
+        let limit = uncover.util.parse_u64_or(p.get_or("--limit", "4000"), 4000)
+        for e in entries {
+            if uncover.util.json_get_str(e, "evidence_id", "") == target_id {
+                let rel = uncover.util.json_get_str(e, "output_path", "")
+                let full = uncover.util.read_text_or(std.path.join(case_dir, rel), "")
+                let start = if offset < full.len() { full.floor_char_boundary(offset) } else { full.len() }
+                let end_raw = if start + limit < full.len() { start + limit } else { full.len() }
+                let end = full.floor_char_boundary(end_raw)
+                let chunk: view str = full[start..end]
+                let b = std.bytes.Bytes.new()
+                b.push_str("{\"evidence_id\":")
+                uncover.util.push_json_str(mut b, target_id)
+                b.push_str(",\"total_chars\":")
+                b.push_u64(full.len())
+                b.push_str(",\"offset\":")
+                b.push_u64(start)
+                b.push_str(",\"text\":")
+                uncover.util.push_json_str(mut b, chunk.to_owned())
+                b.push_byte('}')
+                return uncover.util.ok_result("CASE", "evidence inspect", uncover.util.pretty_json(b.to_str() ?? "{}"))
+            }
+        }
+        return uncover.util.err_result(1, "CASE", "evidence inspect", "not_found", "user_input", true, "Evidence ID not found: ${target_id}", "Run `uncover evidence list <case_dir>`.")
+    }
+    if sub == "verify" {
+        let mismatches: Vec<str> = []
+        let checked_out: u64 = 0
+        for e in entries {
+            let eid = uncover.util.json_get_str(e, "evidence_id", "")
+            let rel = uncover.util.json_get_str(e, "output_path", "")
+            let exp = uncover.util.json_get_str(e, "output_sha256", "")
+            let full_p = std.path.join(case_dir, rel)
+            let h_res = try uncover.util.sha256_file(full_p)
+            match h_res {
+                .Ok(actual) => {
+                    checked_out += 1
+                    if actual != exp {
+                        mismatches.push("${eid}: output_sha256_mismatch (expected ${exp}, got ${actual})")
+                    }
+                }
+                .Err(_) => {
+                    mismatches.push("${eid}: missing_output (${rel})")
+                }
+            }
+        }
+        let ok = mismatches.is_empty()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":")
+        uncover.util.push_json_str(mut b, if ok { "PASS_CUSTODY_INTACT" } else { "FAIL_CUSTODY_TAMPERED_OR_MISSING" })
+        b.push_str(",\"records_count\":")
+        b.push_u64(entries.len())
+        b.push_str(",\"checked_outputs\":")
+        b.push_u64(checked_out)
+        b.push_str(",\"mismatches\":")
+        b.push_str(uncover.util.json_str_array(mismatches))
+        b.push_byte('}')
+        let code: u8 = if ok { 0 } else { 1 }
+        return uncover.util.code_result(code, "CASE", "evidence verify", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if sub == "export" {
+        let out_p = p.get_or("--out", std.path.join(case_dir, "evidence_bundle.json"))
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"schema\":\"uncover-anything/evidence-bundle-v4.0\",\"exported_utc\":")
+        uncover.util.push_json_str(mut b, uncover.util.utc_now_iso())
+        b.push_str(",\"records_count\":")
+        b.push_u64(entries.len())
+        b.push_str(",\"ledger\":[")
+        for i in 0..entries.len() {
+            if i > 0 { b.push_byte(',') }
+            b.push_str(entries[i].encode())
+        }
+        b.push_str("]}")
+        let body = uncover.util.pretty_json(b.to_str() ?? "{}")
+        let digest = uncover.util.sha256_str(body)
+        let _ = try std.sys.write_text(out_p, "${body}\n")
+        let resp = std.bytes.Bytes.new()
+        resp.push_str("{\"status\":\"EXPORTED\",\"out\":")
+        uncover.util.push_json_str(mut resp, out_p)
+        resp.push_str(",\"records_count\":")
+        resp.push_u64(entries.len())
+        resp.push_str(",\"bundle_sha256\":")
+        uncover.util.push_json_str(mut resp, digest)
+        resp.push_byte('}')
+        return uncover.util.ok_result("CASE", "evidence export", uncover.util.pretty_json(resp.to_str() ?? "{}"))
+    }
+    uncover.util.err_result(2, "CASE", "evidence", "unknown_subcommand", "user_input", true, "Unknown evidence subcommand '${sub}'.", "Use list, inspect, verify, or export.")
+}
+
+pub fn run_scaffold_audit(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, [])
+    if p.positionals.is_empty() {
+        return uncover.util.err_result(2, "CASE", "scaffold-audit", "invalid_arguments", "user_input", true, "Missing <case_dir>.", "Usage: uncover scaffold-audit <case_dir>")
+    }
+    let case_dir = p.positionals[0]
+    let out_dir = p.get_or("--out-dir", std.path.join(case_dir, "audits"))
+    let _ = try std.sys.Fs.make_dir_all(out_dir)
+
+    let case_raw = uncover.util.read_text_or(std.path.join(case_dir, "case.json"), "{}")
+    let case_v = uncover.util.json_parse_opt(case_raw) ?? std.json.Value.Null
+    let title = uncover.util.json_get_str(case_v, "title", "Investigation Case")
+    let case_id = uncover.util.json_get_str(case_v, "case_id", "CASE_01")
+    let question = uncover.util.json_get_str(case_v, "question", "Exact falsifiable question")
+    let today = uncover.util.iso_today()
+
+    let sources = read_json_array(std.path.join(case_dir, "sources.json"), "sources")
+    let claims = read_json_array(std.path.join(case_dir, "claims.json"), "claims")
+    let unknowns = read_json_array(std.path.join(case_dir, "unknowns.json"), "unknowns")
+    let open_unk_strs: Vec<str> = []
+    for u in unknowns {
+        if uncover.util.json_get_str(u, "status", "") == "open" {
+            let uid = uncover.util.json_get_str(u, "id", "UNK")
+            let sum = uncover.util.json_get_str(u, "summary", "")
+            open_unk_strs.push("${uid}: ${sum}")
+        }
+    }
+    let primary_src = if !sources.is_empty() {
+        uncover.util.json_get_str(sources[0], "source_id", "SRC-001")
+    } else {
+        "SRC-001"
+    }
+
+    let ach_b = std.bytes.Bytes.new()
+    ach_b.push_str("{\"case_title\":")
+    uncover.util.push_json_str(mut ach_b, title)
+    ach_b.push_str(",\"proposition_scope\":\"technical_correctness\",\"hypotheses\":[")
+    ach_b.push_str("{\"id\":\"H1_PRIMARY\",\"label\":\"Primary candidate explanation\",\"role\":\"primary\",\"axis\":\"technical_correctness\"},")
+    ach_b.push_str("{\"id\":\"H_NULL\",\"label\":\"Null/chance/baseline explanation\",\"role\":\"null\",\"axis\":\"technical_correctness\"},")
+    ach_b.push_str("{\"id\":\"H_HOAX\",\"label\":\"Fabrication, error, or misattribution\",\"role\":\"deception\",\"axis\":\"technical_correctness\"}")
+    ach_b.push_str("],\"evidence\":[{\"id\":\"E1\",\"description\":\"Primary observation from ")
+    ach_b.push_str(primary_src)
+    ach_b.push_str("\",\"root_source_id\":")
+    uncover.util.push_json_str(mut ach_b, primary_src)
+    ach_b.push_str(",\"credibility\":0.85,\"ratings\":{\"H1_PRIMARY\":\"C\",\"H_NULL\":\"N\",\"H_HOAX\":\"N\"}}]}")
+    let ach_json = uncover.util.pretty_json(ach_b.to_str() ?? "{}")
+
+    let mb = std.bytes.Bytes.new()
+    mb.push_str("{\"case_id\":")
+    uncover.util.push_json_str(mut mb, case_id)
+    mb.push_str(",\"case_title\":")
+    uncover.util.push_json_str(mut mb, title)
+    mb.push_str(",\"analysis_date\":")
+    uncover.util.push_json_str(mut mb, today)
+    mb.push_str(",\"declared_novelty_classification\":\"NOVELTY_UNVERIFIED\",\"novelty_classification\":\"NOVELTY_UNVERIFIED\",\"executive_summary_confidence\":\"moderate\",\"overall_report_confidence\":\"moderate\",\"numerical_originality_probability\":null,\"what_is_claimed_new\":")
+    uncover.util.push_json_str(mut mb, question)
+    mb.push_str(",\"unresolved_novelty_uncertainties\":")
+    if open_unk_strs.is_empty() {
+        mb.push_str("[\"Prior-art search pending across print and paywalled venues.\"]")
+    } else {
+        mb.push_str(uncover.util.json_str_array(open_unk_strs))
+    }
+    mb.push_str(",\"source_lineage\":[")
+    if sources.is_empty() {
+        mb.push_str("{\"source_id\":\"SRC-001\",\"source_type\":\"digitized_reproduction\",\"physical_collection_id\":\"COLLECTION_TODO\",\"derived_from\":[],\"counted_as_independent_corroboration\":true,\"retrieval_date\":")
+        uncover.util.push_json_str(mut mb, today)
+        mb.push_str(",\"retrieval_status\":\"success\"}")
+    } else {
+        for i in 0..sources.len() {
+            if i > 0 { mb.push_byte(',') }
+            mb.push_str(sources[i].encode())
+        }
+    }
+    mb.push_str("],\"claim_registry\":[")
+    if claims.is_empty() {
+        mb.push_str("{\"claim_id\":\"CLM-01\",\"is_central_claim\":true,\"epistemic_type\":\"observed\",\"exact_assertion\":")
+        uncover.util.push_json_str(mut mb, question)
+        mb.push_str(",\"original_source\":")
+        uncover.util.push_json_str(mut mb, primary_src)
+        mb.push_str(",\"supporting_sources\":[")
+        uncover.util.push_json_str(mut mb, primary_src)
+        mb.push_str("],\"contradictory_sources\":[],\"source_independence\":\"single_root_pending_corroboration\",\"evidence_quality\":\"corroborated_secondary\",\"verification_status\":\"partially_verified\",\"confidence_justification\":\"Scaffold pending full primary review.\",\"remaining_uncertainty\":\"Pending external verification.\",\"permitted_publication_wording\":\"Tentative candidate finding subject to verification.\"}")
+    } else {
+        for i in 0..claims.len() {
+            if i > 0 { mb.push_byte(',') }
+            mb.push_str(claims[i].encode())
+        }
+    }
+    mb.push_str("],\"prior_art_audit\":{\"vectors\":{},\"documented_prior_attributions\":[],\"material_research_gaps\":")
+    if open_unk_strs.is_empty() {
+        mb.push_str("[\"Prior-art search pending.\"]")
+    } else {
+        mb.push_str(uncover.util.json_str_array(open_unk_strs))
+    }
+    mb.push_str(",\"failed_or_inaccessible_searches\":[],\"api_truncation_or_pagination_gaps\":[],\"absence_of_search_results_treated_as_proof\":false},\"archive_accessibility_checks\":[],\"adversarial_review\":{\"questions\":{")
+    let qkeys: Vec<str> = [
+        "invalidation_evidence", "already_documented_risk", "indexing_vs_novelty",
+        "inaccessible_material_assumptions", "planned_vs_completed_event",
+        "source_independence_challenge", "less_sensational_explanation",
+        "skeptical_historian_first_challenge", "single_source_withdrawal_impact",
+    ]
+    for i in 0..qkeys.len() {
+        if i > 0 { mb.push_byte(',') }
+        uncover.util.push_json_str(mut mb, qkeys[i])
+        mb.push_str(":{\"status\":\"addressed\",\"strongest_objection\":\"Scaffold placeholder pending review.\",\"resolution_status\":\"unresolved\",\"visible_in_report_phrase\":\"NOVELTY_UNVERIFIED\"}")
+    }
+    mb.push_str("}},\"ach_case\":")
+    mb.push_str(ach_json)
+    mb.push_byte('}')
+
+    let manifest_path = std.path.join(out_dir, "publication_manifest.json")
+    let ach_path = std.path.join(out_dir, "ach_case.json")
+    let _ = try std.sys.write_text(manifest_path, "${uncover.util.pretty_json(mb.to_str() ?? "{}")}\n")
+    let _ = try std.sys.write_text(ach_path, "${ach_json}\n")
+
+    let resp = std.bytes.Bytes.new()
+    resp.push_str("{\"status\":\"SCAFFOLDED\",\"publication_manifest\":")
+    uncover.util.push_json_str(mut resp, manifest_path)
+    resp.push_str(",\"ach_case\":")
+    uncover.util.push_json_str(mut resp, ach_path)
+    resp.push_str(",\"open_unknowns_included\":")
+    resp.push_u64(open_unk_strs.len())
+    resp.push_str(",\"sources_included\":")
+    resp.push_u64(sources.len())
+    resp.push_str(",\"claims_included\":")
+    resp.push_u64(claims.len())
+    resp.push_byte('}')
+    uncover.util.ok_result("CASE", "scaffold-audit", uncover.util.pretty_json(resp.to_str() ?? "{}"))
+}
+
+priv fn read_json_array(path: str, key: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let out: Vec<std.json.Value> = []
+    let raw = uncover.util.read_text_or(path, "")
+    if raw.trim().is_empty() { return out }
+    let parsed = try std.json.Value.parse(raw)
+    if parsed is .Ok(v) {
+        if v.get_view(key) is .Some(arr) {
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(it) {
+                    out.push(it.to_owned())
+                }
+            }
+        }
+    }
+    out
+}

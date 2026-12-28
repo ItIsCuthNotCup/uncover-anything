@@ -1,0 +1,259 @@
+namespace uncover.tests
+
+test "math eval verifies Riemann zeta and Ramanujan constants" {
+    let z2 = uncover.math_audit.eval_expr("zeta(2) - pi^2/6")
+    match z2 {
+        .Ok(v) => assert std.f64.abs(v) < 1.0e-10
+        .Err(_) => assert false
+    }
+    let z4 = uncover.math_audit.eval_expr("zeta(4) - pi^4/90")
+    match z4 {
+        .Ok(v) => assert std.f64.abs(v) < 1.0e-10
+        .Err(_) => assert false
+    }
+    let c1 = uncover.math_audit.eval_expr("zeta(3/2)/zeta(3)")
+    match c1 {
+        .Ok(v) => assert std.f64.abs(v - 2.1732543125) < 1.0e-7
+        .Err(_) => assert false
+    }
+    let c2_err = uncover.math_audit.eval_expr("(zeta(4/3) - 6)/zeta(2)")
+    match c2_err {
+        .Ok(v) => assert std.f64.abs(v - (-1.4584549605)) < 1.0e-6
+        .Err(_) => assert false
+    }
+    let z23 = uncover.math_audit.eval_expr("zeta(2/3)")
+    match z23 {
+        .Ok(v) => assert std.f64.abs(v - (-2.4475807362)) < 1.0e-6
+        .Err(_) => assert false
+    }
+}
+
+test "property: sha256 determinism and levenshtein symmetry via std.Tape" {
+    let tape = std.tape.fresh(42u64)
+    let alphabet = "abcdefghijklmnopqrstuvwxyz"
+    for _ in 0..25 {
+        let la = tape.uint_span(1u64, 12u64)
+        let lb = tape.uint_span(1u64, 12u64)
+        let ba = std.bytes.Bytes.new()
+        let bb = std.bytes.Bytes.new()
+        for _ in 0..la {
+            ba.push_byte(alphabet.byte(tape.uint_span(0u64, 25u64)))
+        }
+        for _ in 0..lb {
+            bb.push_byte(alphabet.byte(tape.uint_span(0u64, 25u64)))
+        }
+        let sa = ba.to_str() ?? "a"
+        let sb = bb.to_str() ?? "b"
+        let ha1 = uncover.util.sha256_str(sa.clone())
+        let ha2 = uncover.util.sha256_str(sa.clone())
+        assert ha1 == ha2
+        assert ha1.len() == 64
+        let sim_ab = uncover.graph.levenshtein_sim(sa.clone(), sb.clone())
+        let sim_ba = uncover.graph.levenshtein_sim(sb, sa.clone())
+        assert std.f64.abs(sim_ab - sim_ba) < 1.0e-12
+        assert sim_ab >= 0.0 && sim_ab <= 1.0
+        assert std.f64.abs(uncover.graph.levenshtein_sim(sa.clone(), sa) - 1.0) < 1.0e-12
+    }
+}
+
+test "memfs: full case ledger lifecycle, sources, claims, unknowns, tamper detection" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let init_r = uncover.ledger.run_init([
+            "/case",
+            "--title", "MemFs Custody Test",
+            "--question", "Does SHA-256 detect tampering?",
+        ])
+        assert init_r.exit_code == 0
+
+        let src_r = uncover.ledger.run_source([
+            "add", "/case",
+            "--id", "SRC_01",
+            "--title", "Primary Scan",
+            "--source-type", "digitized_reproduction",
+            "--physical-collection-id", "COLL_A",
+            "--retrieval-status", "success",
+        ])
+        assert src_r.exit_code == 0
+
+        let clm_r = uncover.ledger.run_claim([
+            "add", "/case",
+            "--id", "CLM-01",
+            "--epistemic-type", "observed",
+            "--assertion", "Scan matches checksum",
+            "--original-source", "SRC_01",
+            "--verification-status", "verified",
+        ])
+        assert clm_r.exit_code == 0
+
+        let unk_r = uncover.ledger.run_unknown([
+            "add", "/case",
+            "--category", "paywall",
+            "--impact", "high",
+            "--summary", "Paywalled commentary unread",
+        ])
+        assert unk_r.exit_code == 0
+
+        let _ = try std.sys.write_text("/artifact.txt", "Evidence payload line 1\n")
+        let ing = uncover.ingest.run_ingest(["--input", "/artifact.txt", "--artifact-id", "ART_01"])
+        assert ing.exit_code == 0
+        assert ing.json.contains("sha256")
+
+        let rec_r = try uncover.ledger.record_to_case("/case", "INGEST", "ingest", ing.json, ing.exit_code, ["/artifact.txt"])
+        let rel_path = match rec_r {
+            .Ok(s) => s.retained_path
+            .Err(_) => ""
+        }
+        assert !rel_path.is_empty()
+
+        let st = uncover.ledger.run_status(["/case"])
+        assert st.exit_code == 0
+        assert st.json.contains("\"sources_registered\": 1")
+
+        let scaf = uncover.ledger.run_scaffold_audit(["/case"])
+        assert scaf.exit_code == 0
+
+        let v1 = uncover.ledger.run_evidence(["verify", "/case"])
+        assert v1.exit_code == 0
+        assert v1.json.contains("PASS_CUSTODY_INTACT")
+
+        // Tamper with retained evidence file
+        let _ = try std.sys.write_text(std.path.join("/case", rel_path), "{\"forged\":true}\n")
+        let v2 = uncover.ledger.run_evidence(["verify", "/case"])
+        assert v2.exit_code == 1
+        assert v2.json.contains("FAIL_CUSTODY_TAMPERED_OR_MISSING")
+    }
+}
+
+test "memfs: universal artifact inspector catches PDF edits, EML spoofing, HTML comments, JPEG trailing bytes" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let _ = try std.sys.write_text("/doc.pdf", "%PDF-1.4\n/CreationDate (D:20260101)\n/ModDate (D:20260301)\n%%EOF\n%%EOF\n")
+        let pdf_r = uncover.inspect.run_inspect(["--input", "/doc.pdf"])
+        assert pdf_r.exit_code == 0
+        assert pdf_r.json.contains("\"eof_marker_count\": 2")
+
+        let eml = "From: alice@example.com\nReturn-Path: <spoof@evil.test>\nAuthentication-Results: spf=fail dkim=fail\nSubject: Test\n\nBody text.\n"
+        let _ = try std.sys.write_text("/msg.eml", eml)
+        let eml_r = uncover.inspect.run_inspect(["--input", "/msg.eml"])
+        assert eml_r.exit_code == 0
+        assert eml_r.json.contains("Return-Path") || eml_r.json.contains("return_path")
+
+        let _ = try std.sys.write_text("/page.html", "<html><!-- secret draft note --><body>Hello</body></html>")
+        let html_r = uncover.inspect.run_inspect(["--input", "/page.html"])
+        assert html_r.exit_code == 0
+        assert html_r.json.contains("secret draft note")
+
+        // JPEG magic FF D8 FF E0 ... FF D9 + trailing payload
+        let jpg_b = std.bytes.Bytes.new()
+        jpg_b.push_byte(0xFFu8)
+        jpg_b.push_byte(0xD8u8)
+        jpg_b.push_byte(0xFFu8)
+        jpg_b.push_byte(0xE0u8)
+        jpg_b.push_byte(0x00u8)
+        jpg_b.push_byte(0x02u8)
+        jpg_b.push_byte(0xFFu8)
+        jpg_b.push_byte(0xD9u8)
+        jpg_b.push_str("HIDDEN_APPENDED_DATA")
+        let _ = try std.sys.Fs.write("/photo.jpg", std.bytes.Bytes.into_vec(move jpg_b))
+        let jpg_r = uncover.inspect.run_inspect(["--input", "/photo.jpg"])
+        assert jpg_r.exit_code == 0
+        assert jpg_r.json.contains("\"trailing_bytes_after_eof\": 20")
+    }
+}
+
+test "memfs: forensics collate, csv-profile, benford firewall, and khipu ledger audit" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let _ = try std.sys.write_text("/a.txt", "the quick brown fox jumps over the lazy dog in london archive")
+        let _ = try std.sys.write_text("/b.txt", "a report says the quick brown fox jumps over the lazy dog clearly")
+        let col = uncover.forensics.run_forensics("collate", ["--left", "/a.txt", "--right", "/b.txt"])
+        assert col.exit_code == 0
+        assert col.json.contains("longest_verbatim_span") || col.json.contains("jaccard")
+
+        let _ = try std.sys.write_text("/small.csv", "id,amount\n1,12\n2,34\n3,56\n")
+        let prof = uncover.forensics.run_forensics("csv-profile", ["--input", "/small.csv"])
+        assert prof.exit_code == 0
+        let benf = uncover.forensics.run_forensics("benford", ["--input", "/small.csv", "--column", "amount"])
+        assert benf.json.contains("INAPPLICABLE") || benf.json.contains("FIREWALL") || benf.json.contains("inapplicable")
+
+        let khipu = "{\"cords\":[{\"role\":\"top\",\"value\":125},{\"role\":\"pendant\",\"value\":40},{\"role\":\"pendant\",\"value\":50},{\"role\":\"pendant\",\"value\":35}]}"
+        let _ = try std.sys.write_text("/khipu.json", khipu)
+        let kh = uncover.decipher.run_decipher("audit-ledger", ["--input", "/khipu.json", "--system", "khipu_physical"])
+        assert kh.exit_code == 0
+        assert kh.json.contains("EXACT_ARITHMETIC_SUM_MATCH")
+    }
+}
+
+test "martinez-1920 regression: blocks compatible-hypothesis ACH, novelty override, failed-as-negative, hidden objection, world-first" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        // 1. ACH missing null/deception and conflating incompatible axes
+        let bad_ach = "{\"case_title\":\"Bad\",\"hypotheses\":[{\"id\":\"H1\",\"role\":\"primary\",\"axis\":\"authenticity\"},{\"id\":\"H2\",\"role\":\"alternative\",\"axis\":\"novelty\"}],\"evidence\":[{\"id\":\"E1\",\"root_source_id\":\"R1\",\"ratings\":{\"H1\":\"C\",\"H2\":\"I\"}}]}"
+        let _ = try std.sys.write_text("/bad_ach.json", bad_ach)
+        let r_ach = uncover.adjudicate.run_adjudicate("ach", ["--input", "/bad_ach.json"])
+        assert r_ach.exit_code == 1
+        assert r_ach.json.contains("MISSING_MANDATORY_NULL_HYPOTHESIS")
+        assert r_ach.json.contains("MISSING_MANDATORY_DECEPTION_HYPOTHESIS")
+        assert r_ach.json.contains("COMPATIBLE_HYPOTHESIS_CONFLATION")
+
+        // 2. Manifest overriding NOVELTY_UNVERIFIED despite material gaps + treating paywall as negative + duplicate root + hidden objection
+        let bad_man = "{\"case_id\":\"BAD\",\"declared_novelty_classification\":\"CONFIRMED_WORLD_FIRST\",\"executive_summary_confidence\":\"high\",\"claim_registry\":[{\"claim_id\":\"C1\",\"is_central_claim\":true,\"epistemic_type\":\"inferred\",\"exact_assertion\":\"x\",\"original_source\":\"S1\",\"supporting_sources\":[],\"contradictory_sources\":[],\"source_independence\":\"1\",\"evidence_quality\":\"unverified_speculative\",\"verification_status\":\"unverified\",\"confidence_justification\":\"none\",\"remaining_uncertainty\":\"high\"}],\"source_lineage\":[{\"source_id\":\"S1\",\"physical_collection_id\":\"SAME\",\"derived_from\":[],\"counted_as_independent_corroboration\":true},{\"source_id\":\"S2\",\"physical_collection_id\":\"SAME\",\"derived_from\":[],\"counted_as_independent_corroboration\":true}],\"archive_accessibility_checks\":[{\"archive_name\":\"Paywalled Book\",\"retrieval_status\":\"paywalled\",\"treated_as_negative_result\":true}],\"prior_art_audit\":{\"material_research_gaps\":[\"Unread print book\"],\"absence_of_search_results_treated_as_proof\":true},\"adversarial_review\":{\"questions\":{\"invalidation_evidence\":{\"status\":\"addressed\",\"resolution_status\":\"unresolved\",\"visible_in_report_phrase\":\"MUST_BE_VISIBLE\"}}}}"
+        let _ = try std.sys.write_text("/bad_manifest.json", bad_man)
+        let _ = try std.sys.write_text("/bad_report.md", "This world-first discovery definitively proven everything.")
+        let r_gate = uncover.adjudicate.run_adjudicate("publication-gate", ["--manifest", "/bad_manifest.json", "--report", "/bad_report.md"])
+        assert r_gate.exit_code == 1
+        assert r_gate.json.contains("BLOCKED")
+        assert r_gate.json.contains("DUPLICATE_PHYSICAL_COLLECTION_COUNTED")
+        assert r_gate.json.contains("INACCESSIBLE_RETRIEVAL_TREATED_AS_NEGATIVE_EVIDENCE")
+        assert r_gate.json.contains("NOVELTY_UNVERIFIED_OVERRIDE_BLOCKED")
+        assert r_gate.json.contains("ABSENCE_OF_SEARCH_RESULTS_TREATED_AS_PROOF")
+        assert r_gate.json.contains("HIDDEN_ADVERSARIAL_OBJECTION")
+        assert r_gate.json.contains("PROHIBITED_PREMATURE_CERTAINTY_PHRASE")
+    }
+}
+
+test "fixtures: Z13 offline unicity gate, Ramanujan publication gate, Lean 4 clean vs tainted, and SKILL.md spec" {
+    provide { std.sys.Host } {
+        // Z13 offline unicity gate
+        let z13 = uncover.gate.run_gate("cipher", [
+            "--input", "examples/cipher_unicity/z13_sample.txt",
+            "--cipher-model", "homophonic",
+            "--alphabet-size", "26",
+        ])
+        assert z13.exit_code == 0
+        assert z13.json.contains("STOP_BELOW_UNICITY")
+
+        // Ramanujan ACH + integrity + publication-gate
+        let ach = uncover.adjudicate.run_adjudicate("ach", ["--input", "examples/ramanujan_audit/ach_case.json"])
+        assert ach.exit_code == 0
+        assert ach.json.contains("\"leading_hypothesis\": \"H1\"")
+
+        let integ = uncover.integrity.run_integrity("full-audit", [
+            "--manifest", "examples/ramanujan_audit/publication_manifest.json",
+            "--report", "examples/ramanujan_audit/report_excerpt.md",
+        ])
+        assert integ.exit_code == 0
+        assert integ.json.contains("\"violation_count\": 0")
+
+        let gate = uncover.adjudicate.run_adjudicate("publication-gate", [
+            "--manifest", "examples/ramanujan_audit/publication_manifest.json",
+            "--report", "examples/ramanujan_audit/report_excerpt.md",
+        ])
+        assert gate.exit_code == 0
+        assert gate.json.contains("ELIGIBLE_WITH_MANDATORY_CAVEATS")
+
+        // Lean 4 clean vs tainted
+        let clean = uncover.math_audit.run_math("audit-lean", ["--input", "examples/lean_audit/clean_theorem.lean"])
+        assert clean.exit_code == 0
+        assert clean.json.contains("PASS_STATIC_LEAN_AUDIT")
+
+        let tainted = uncover.math_audit.run_math("audit-lean", ["--input", "examples/lean_audit/tainted_sorry_axiom.lean"])
+        assert tainted.exit_code == 1
+        assert tainted.json.contains("FAIL_TAINTED_LEAN_PROOF")
+
+        // Skill specification check (<500 lines, zero hardcoded user paths)
+        let skill_md = uncover.util.read_text_or(".agents/skills/uncover-anything/SKILL.md", "")
+        assert !skill_md.is_empty()
+        assert skill_md.lines().len() < 500
+        assert !skill_md.contains("/home/antigravity")
+        assert !skill_md.contains("/Users/")
+        assert !skill_md.contains("/opt/antigravity")
+    }
+}

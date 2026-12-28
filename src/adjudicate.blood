@@ -1,0 +1,493 @@
+namespace uncover.adjudicate
+
+/// Result of running an ODNI ICD 203 Heuer ACH matrix audit.
+pub struct AchAudit {
+    pub valid: bool
+    pub violations: Vec<str>
+    pub leading_hypothesis: str
+    pub unique_root_sources: u64
+    pub raw_evidence_count: u64
+    pub json: str
+}
+
+fn rating_inconsistency(code_raw: str) -> f64 {
+    let c = uncover.util.to_upper_ascii(code_raw.trim())
+    if c == "II" || c == "--" { return 2.0 }
+    if c == "I" || c == "-" { return 1.0 }
+    0.0
+}
+
+fn rating_consistency(code_raw: str) -> f64 {
+    let c = uncover.util.to_upper_ascii(code_raw.trim())
+    if c == "CC" || c == "++" { return 2.0 }
+    if c == "C" || c == "+" { return 1.0 }
+    0.0
+}
+
+/// Audit a parsed ACH JSON object (Heuer ODNI ICD 203 orthogonal matrix).
+pub fn audit_ach_value(doc: std.json.Value) -> AchAudit {
+    let violations: Vec<str> = []
+    let h_ids: Vec<str> = []
+    let h_labels: Vec<str> = []
+    let h_roles: Vec<str> = []
+    let axes: Set<str> = Set.new()
+    let has_null = false
+    let has_deception = false
+
+    if doc.get_view("hypotheses") is .Some(hs) {
+        if hs.is_array() {
+            for i in 0..hs.len() {
+                if hs.at_view(i) is .Some(hv) {
+                    let h = hv.to_owned()
+                    let hid = uncover.util.json_get_str(h, "id", "H${i}")
+                    let lbl = uncover.util.json_get_str(h, "label", "")
+                    let role = uncover.util.to_lower_ascii(uncover.util.json_get_str(h, "role", ""))
+                    let axis = uncover.util.to_lower_ascii(uncover.util.json_get_str(h, "axis", ""))
+                    h_ids.push(hid)
+                    h_labels.push(lbl)
+                    h_roles.push(role.clone())
+                    if role == "null" { has_null = true }
+                    if role == "deception" || role == "hoax" { has_deception = true }
+                    if !axis.is_empty() { let _ = axes.insert(axis) }
+                }
+            }
+        }
+    }
+
+    if h_ids.len() < 3 {
+        violations.push("INSUFFICIENT_HYPOTHESES: ACH matrix requires at least 3 competing hypotheses including null and deception")
+    }
+    if !has_null {
+        violations.push("MISSING_MANDATORY_NULL_HYPOTHESIS: ACH matrix must include a hypothesis with role='null'")
+    }
+    if !has_deception {
+        violations.push("MISSING_MANDATORY_DECEPTION_HYPOTHESIS: ACH matrix must include a hypothesis with role='deception'")
+    }
+    if axes.len() > 1 {
+        violations.push("COMPATIBLE_HYPOTHESIS_CONFLATION: hypotheses span ${axes.len()} distinct axes; competing hypotheses must be mutually exclusive on one proposition axis")
+    }
+
+    // Score evidence with root_source_id deduplication:
+    // Multiple evidence items sharing one root_source_id split weight 1 / count_for_root
+    let root_counts: Map<str, u64> = Map.new()
+    let raw_ev_count: u64 = 0
+    if doc.get_view("evidence") is .Some(ev) {
+        if ev.is_array() {
+            raw_ev_count = ev.len()
+            for i in 0..ev.len() {
+                if ev.at_view(i) is .Some(e_v) {
+                    let e = e_v.to_owned()
+                    let eid = uncover.util.json_get_str(e, "id", "E${i}")
+                    let rsid = uncover.util.json_get_str(e, "root_source_id", eid)
+                    let prev = root_counts.lookup(rsid.clone()) ?? 0
+                    root_counts.insert(rsid, prev + 1)
+                }
+            }
+        }
+    }
+    if raw_ev_count == 0 {
+        violations.push("EMPTY_EVIDENCE_MATRIX: ACH matrix requires at least one evidence item")
+    }
+
+    let incon_scores: Vec<f64> = Vec.filled(h_ids.len(), 0.0)
+    let cons_scores: Vec<f64> = Vec.filled(h_ids.len(), 0.0)
+    let raw_incon_counts: Vec<u64> = Vec.filled(h_ids.len(), 0u64)
+
+    if doc.get_view("evidence") is .Some(ev) {
+        if ev.is_array() {
+            for i in 0..ev.len() {
+                if ev.at_view(i) is .Some(e_v) {
+                    let e = e_v.to_owned()
+                    let eid = uncover.util.json_get_str(e, "id", "E${i}")
+                    let rsid = uncover.util.json_get_str(e, "root_source_id", eid)
+                    let cred = uncover.util.json_get_f64(e, "credibility", 1.0)
+                    let rc = root_counts.lookup(rsid) ?? 1
+                    let dedup_w = cred / (if rc > 0 { rc.to_f64() } else { 1.0 })
+                    if e.get_view("ratings") is .Some(rv) {
+                        let ratings = rv.to_owned()
+                        for j in 0..h_ids.len() {
+                            let code = uncover.util.json_get_str(ratings, h_ids[j], "N")
+                            let inc = rating_inconsistency(code.clone())
+                            let con = rating_consistency(code)
+                            if inc > 0.0 {
+                                incon_scores[j] = incon_scores[j] + inc * dedup_w
+                                raw_incon_counts[j] = raw_incon_counts[j] + 1
+                            }
+                            if con > 0.0 {
+                                cons_scores[j] = cons_scores[j] + con * dedup_w
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Least-inconsistent hypothesis wins (tie-break by highest consistency)
+    let best_idx: u64 = 0
+    for j in 1..h_ids.len() {
+        if incon_scores[j] < incon_scores[best_idx] - 1.0e-9
+            || (std.f64.abs(incon_scores[j] - incon_scores[best_idx]) <= 1.0e-9 && cons_scores[j] > cons_scores[best_idx])
+        {
+            best_idx = j
+        }
+    }
+    let leader = if h_ids.is_empty() { "" } else { h_ids[best_idx].clone() }
+    let valid = violations.is_empty()
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":")
+    uncover.util.push_json_str(mut b, if valid { "PASS" } else { "BLOCKED" })
+    b.push_str(",\"valid\":")
+    b.push_str(if valid { "true" } else { "false" })
+    b.push_str(",\"case_title\":")
+    uncover.util.push_json_str(mut b, uncover.util.json_get_str(doc, "case_title", ""))
+    b.push_str(",\"proposition_scope\":")
+    uncover.util.push_json_str(mut b, uncover.util.json_get_str(doc, "proposition_scope", ""))
+    b.push_str(",\"raw_evidence_count\":")
+    b.push_u64(raw_ev_count)
+    b.push_str(",\"unique_root_sources\":")
+    b.push_u64(root_counts.len())
+    b.push_str(",\"leading_hypothesis\":")
+    uncover.util.push_json_str(mut b, leader)
+    b.push_str(",\"scores\":[")
+    for j in 0..h_ids.len() {
+        if j > 0 { b.push_byte(',') }
+        b.push_str("{\"id\":")
+        uncover.util.push_json_str(mut b, h_ids[j])
+        b.push_str(",\"role\":")
+        uncover.util.push_json_str(mut b, h_roles[j])
+        b.push_str(",\"label\":")
+        uncover.util.push_json_str(mut b, h_labels[j])
+        b.push_str(",\"weighted_inconsistency\":")
+        b.push_str(uncover.util.fmt_f64(incon_scores[j], 4))
+        b.push_str(",\"weighted_consistency\":")
+        b.push_str(uncover.util.fmt_f64(cons_scores[j], 4))
+        b.push_str(",\"inconsistent_evidence_items\":")
+        b.push_u64(raw_incon_counts[j])
+        b.push_str("}")
+    }
+    b.push_str("],\"violations\":")
+    b.push_str(uncover.util.json_str_array(violations.clone()))
+    b.push_str("}")
+
+    AchAudit {
+        valid: valid,
+        violations: violations,
+        leading_hypothesis: leader,
+        unique_root_sources: root_counts.len(),
+        raw_evidence_count: raw_ev_count,
+        json: uncover.util.pretty_json(b.to_str() ?? "{}"),
+    }
+}
+
+fn scan_prohibited_phrases(report: str) -> Vec<str> {
+    let lower = uncover.util.to_lower_ascii(report)
+    let banned: Vec<str> = [
+        "world-first",
+        "world first",
+        "definitively proven",
+        "proves beyond doubt",
+        "100% certain",
+        "100% proven",
+        "conclusively proves",
+        "undeniably first",
+    ]
+    let hits: Vec<str> = []
+    for phrase in banned {
+        if lower.contains(phrase) {
+            hits.push(phrase.clone())
+        }
+    }
+    hits
+}
+
+/// Classify a viral or disputed claim's red-flag risk (used by both adjudicate claim-triage and triage).
+pub fn score_claim_triage(claim: str) -> (str, Vec<str>, Vec<str>) {
+    let lower = uncover.util.to_lower_ascii(claim)
+    let flags: Vec<str> = []
+    let checks: Vec<str> = []
+    let red_terms: Vec<(str, str)> = [
+        ("world-first", "Premature priority claim ('world-first') requires exhaustive prior-art & offline archive audit."),
+        ("world first", "Premature priority claim ('world first') requires exhaustive prior-art & offline archive audit."),
+        ("never been deciphered", "Verify published epigraphic/philological literature before claiming unread status."),
+        ("nobody noticed", "Absence of casual web hits is not proof of historical novelty."),
+        ("proves", "Separate observed data from inferred causal mechanism."),
+        ("100%", "Absolute certainty conflicts with ODNI ICD 203 epistemic humility."),
+        ("cracked", "Run unicity distance and clean-dictionary multi-solution gate before accepting any decipherment."),
+        ("secret code", "Run Gelb classification + M14 multi-solution enumeration before decoding."),
+        ("cover-up", "Include mandatory null and mundane-error hypotheses in ACH."),
+        ("identified the killer", "Berkeley Protocol & Zero Vigilante Naming: never accuse living or private individuals."),
+        ("solved", "Require blind holdout or out-of-sample test before declaring a mystery solved."),
+    ]
+    for pair in red_terms {
+        if lower.contains(pair.0) {
+            flags.push(pair.0.clone())
+            checks.push(pair.1.clone())
+        }
+    }
+    let risk = if flags.len() >= 3 {
+        "HIGH_SENSATIONALISM_RISK"
+    } else if flags.len() >= 1 {
+        "MODERATE_SENSATIONALISM_RISK"
+    } else {
+        "LOW_SENSATIONALISM_RISK"
+    }
+    (risk, flags, checks)
+}
+
+pub fn run_adjudicate(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let cmd_name = "adjudicate ${subcmd}"
+
+    if subcmd == "ach" {
+        let in_path = p.get_or("--input", p.get_or("--case-file", ""))
+        if in_path.is_empty() && !p.positionals.is_empty() {
+            in_path = p.positionals[0].clone()
+        }
+        if in_path.is_empty() {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+                "Provide --input <ach_case.json>.",
+                "Pass --input examples/ramanujan_audit/ach_case.json.")
+        }
+        let raw_opt = uncover.util.read_text_opt(in_path.clone())
+        if raw_opt is .None {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_INPUT", "bad_input", false,
+                "Cannot read ACH file '${in_path}'.", "Check the path.")
+        }
+        let parsed = uncover.util.json_parse_opt(raw_opt ?? "")
+        if parsed is .None {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "INVALID_JSON", "bad_input", false,
+                "ACH file '${in_path}' is not valid JSON.", "Fix JSON syntax.")
+        }
+        let doc = parsed ?? std.json.Value.Null
+        let res = audit_ach_value(doc)
+        return uncover.util.code_result(if res.valid { 0 } else { 1 }, "adjudicate", cmd_name, res.json)
+    }
+
+    if subcmd == "publication-gate" {
+        let mpath = p.get_or("--manifest", p.get_or("--input", ""))
+        if mpath.is_empty() && !p.positionals.is_empty() {
+            mpath = p.positionals[0].clone()
+        }
+        if mpath.is_empty() {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+                "Provide --manifest <publication_manifest.json>.",
+                "Pass --manifest examples/ramanujan_audit/publication_manifest.json --report examples/ramanujan_audit/report_excerpt.md.")
+        }
+        let raw_opt = uncover.util.read_text_opt(mpath.clone())
+        if raw_opt is .None {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_INPUT", "bad_input", false,
+                "Cannot read manifest '${mpath}'.", "Check the path.")
+        }
+        let parsed = uncover.util.json_parse_opt(raw_opt ?? "")
+        if parsed is .None {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "INVALID_JSON", "bad_input", false,
+                "Manifest '${mpath}' is not valid JSON.", "Fix JSON syntax.")
+        }
+        let m = parsed ?? std.json.Value.Null
+
+        let rep_path = p.get_or("--report", "")
+        let rep_opt: Option<str> = if !rep_path.is_empty() {
+            let rt = uncover.util.read_text_opt(rep_path.clone())
+            if rt is .None {
+                return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_INPUT", "bad_input", false,
+                    "Cannot read report '${rep_path}'.", "Check --report path.")
+            }
+            rt
+        } else {
+            .None
+        }
+
+        let integ = uncover.integrity.audit_manifest_value(m.clone(), rep_opt.clone())
+        let all_viols: Vec<str> = []
+        for v in integ.violations { all_viols.push(v.clone()) }
+
+        let ach_valid = true
+        let ach_leader = ""
+        let ach_roots: u64 = 0
+        if m.get_view("ach_case") is .Some(ac_v) {
+            let ach = audit_ach_value(ac_v.to_owned())
+            ach_valid = ach.valid
+            ach_leader = ach.leading_hypothesis
+            ach_roots = ach.unique_root_sources
+            for v in ach.violations { all_viols.push("ACH: ${v}") }
+        } else {
+            let ach_path = p.get_or("--ach", "")
+            if !ach_path.is_empty() {
+                if uncover.util.read_text_opt(ach_path) is .Some(araw) {
+                    if uncover.util.json_parse_opt(araw) is .Some(adoc) {
+                        let ach = audit_ach_value(adoc)
+                        ach_valid = ach.valid
+                        ach_leader = ach.leading_hypothesis
+                        ach_roots = ach.unique_root_sources
+                        for v in ach.violations { all_viols.push("ACH: ${v}") }
+                    }
+                }
+            }
+        }
+
+        let prohibited: Vec<str> = []
+        if rep_opt is .Some(rep_s) {
+            prohibited = scan_prohibited_phrases(rep_s)
+            for hit in prohibited {
+                all_viols.push("PROHIBITED_PREMATURE_CERTAINTY_PHRASE: report contains '${hit}'")
+            }
+        }
+
+        let gate_status = if !all_viols.is_empty() {
+            "BLOCKED"
+        } else if integ.has_material_gaps || integ.unresolved_objections > 0 {
+            "ELIGIBLE_WITH_MANDATORY_CAVEATS"
+        } else {
+            "ELIGIBLE"
+        }
+        let exit_code: u8 = if gate_status == "BLOCKED" { 1 } else { 0 }
+
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"publication_gate\":")
+        uncover.util.push_json_str(mut b, gate_status)
+        b.push_str(",\"eligible\":")
+        b.push_str(if exit_code == 0 { "true" } else { "false" })
+        b.push_str(",\"case_id\":")
+        uncover.util.push_json_str(mut b, uncover.util.json_get_str(m, "case_id", ""))
+        b.push_str(",\"effective_novelty_classification\":")
+        uncover.util.push_json_str(mut b, integ.effective_novelty)
+        b.push_str(",\"independent_root_count\":")
+        b.push_u64(integ.independent_root_count)
+        b.push_str(",\"ach_valid\":")
+        b.push_str(if ach_valid { "true" } else { "false" })
+        b.push_str(",\"ach_leading_hypothesis\":")
+        uncover.util.push_json_str(mut b, ach_leader)
+        b.push_str(",\"ach_unique_root_sources\":")
+        b.push_u64(ach_roots)
+        b.push_str(",\"prohibited_phrases_found\":")
+        b.push_str(uncover.util.json_str_array(prohibited))
+        b.push_str(",\"violation_count\":")
+        b.push_u64(all_viols.len())
+        b.push_str(",\"violations\":")
+        b.push_str(uncover.util.json_str_array(all_viols))
+        b.push_str(",\"warnings\":")
+        b.push_str(uncover.util.json_str_array(integ.warnings))
+        b.push_str("}")
+        return uncover.util.code_result(exit_code, "adjudicate", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    if subcmd == "lang-tier" {
+        let len_u = uncover.util.parse_u64_or(p.get_or("--length", "0"), 0)
+        let indep = uncover.util.parse_u64_or(p.get_or("--independent-confirmations", "0"), 0)
+        let holdout = p.get_or("--holdout-passed", "false") == "true"
+        let tier: u64 = if holdout && indep >= 2 && len_u >= 100 {
+            1
+        } else if indep >= 1 && len_u >= 40 {
+            2
+        } else if len_u >= 15 {
+            3
+        } else {
+            4
+        }
+        let desc = if tier == 1 {
+            "Tier 1 (High Confirmability — independent blind holdout + corroboration)"
+        } else if tier == 2 {
+            "Tier 2 (Moderate Confirmability — partial independent checks, holdout pending)"
+        } else if tier == 3 {
+            "Tier 3 (Low Confirmability — short or under-constrained corpus)"
+        } else {
+            "Tier 4 (Unconfirmable / Below Unicity — do not claim decipherment)"
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":\"OK\",\"lang_confirmability_tier\":")
+        b.push_u64(tier)
+        b.push_str(",\"description\":")
+        uncover.util.push_json_str(mut b, desc)
+        b.push_str(",\"length\":")
+        b.push_u64(len_u)
+        b.push_str(",\"independent_confirmations\":")
+        b.push_u64(indep)
+        b.push_str(",\"holdout_passed\":")
+        b.push_str(if holdout { "true" } else { "false" })
+        b.push_str("}")
+        return uncover.util.ok_result("adjudicate", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    if subcmd == "blind-holdout" {
+        let pred = p.get_or("--predicted", "")
+        let obs = p.get_or("--observed", "")
+        if pred.is_empty() || obs.is_empty() {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+                "Provide --predicted <tokens> and --observed <tokens>.",
+                "Pass comma-separated predicted and observed holdout tokens.")
+        }
+        let ps = pred.split(",")
+        let os = obs.split(",")
+        let n = if ps.len() < os.len() { ps.len() } else { os.len() }
+        let hits: u64 = 0
+        for i in 0..n {
+            if uncover.util.to_lower_ascii(ps[i].trim()) == uncover.util.to_lower_ascii(os[i].trim()) {
+                hits += 1
+            }
+        }
+        let acc = if n > 0 { hits.to_f64() / n.to_f64() } else { 0.0 }
+        let passed = n >= 3 && acc >= 0.80
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":")
+        uncover.util.push_json_str(mut b, if passed { "PASS" } else { "FAIL" })
+        b.push_str(",\"test\":\"Pylos Ta 641 Blind Holdout\",\"evaluated\":")
+        b.push_u64(n)
+        b.push_str(",\"exact_matches\":")
+        b.push_u64(hits)
+        b.push_str(",\"accuracy\":")
+        b.push_str(uncover.util.fmt_f64(acc, 4))
+        b.push_str(",\"passed\":")
+        b.push_str(if passed { "true" } else { "false" })
+        b.push_str("}")
+        return uncover.util.code_result(if passed { 0 } else { 1 }, "adjudicate", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    if subcmd == "mask-critique" {
+        let text = p.get_or("--text", "")
+        let in_path = p.get_or("--input", "")
+        if text.is_empty() && !in_path.is_empty() {
+            text = uncover.util.read_text_or(in_path, "")
+        }
+        if text.is_empty() {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+                "Provide --text <claim_text> or --input <file>.",
+                "Pass --text \"Claim to mask for Id:NULL anti-sycophancy review\".")
+        }
+        let masked = "Id: NULL\nSource Attribution: [MASKED]\nAuthor Prestige: [MASKED]\n\nEvaluate the following proposition strictly on falsifiable evidence and primary sources:\n---\n${text}\n---"
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":\"OK\",\"mask_id\":\"Id: NULL\",\"masked_prompt\":")
+        uncover.util.push_json_str(mut b, masked)
+        b.push_str("}")
+        return uncover.util.ok_result("adjudicate", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    if subcmd == "claim-triage" {
+        let claim = p.get_or("--claim", p.get_or("--text", ""))
+        if claim.is_empty() && !p.positionals.is_empty() {
+            claim = std.text.join(p.positionals, " ")
+        }
+        if claim.is_empty() {
+            return uncover.util.err_result(2, "adjudicate", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+                "Provide --claim <text>.",
+                "Pass --claim \"Viral post claims world-first decipherment\".")
+        }
+        let res = score_claim_triage(claim.clone())
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":\"OK\",\"claim\":")
+        uncover.util.push_json_str(mut b, claim)
+        b.push_str(",\"risk_level\":")
+        uncover.util.push_json_str(mut b, res.0)
+        b.push_str(",\"red_flags\":")
+        b.push_str(uncover.util.json_str_array(res.1))
+        b.push_str(",\"required_checks\":")
+        b.push_str(uncover.util.json_str_array(res.2))
+        b.push_str("}")
+        return uncover.util.ok_result("adjudicate", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    uncover.util.err_result(2, "adjudicate", cmd_name, "UNKNOWN_SUBCOMMAND", "bad_input", false,
+        "Unknown adjudicate subcommand '${subcmd}'.",
+        "Use one of: ach, publication-gate, lang-tier, blind-holdout, mask-critique, claim-triage.")
+}

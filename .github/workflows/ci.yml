@@ -1,4 +1,4 @@
-name: CI
+name: CI (Pure Blood)
 
 on:
   push:
@@ -7,51 +7,78 @@ on:
     branches: [main]
 
 jobs:
-  verify:
+  verify-unix:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.12"]
-
-    env:
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Doctor check
-        run: python .agents/skills/uncover-anything/scripts/uncover.py doctor --json
+      - name: Verify Blood & Clang versions
+        run: |
+          blood --version
+          clang --version
 
-      - name: Offline end-to-end selftest
-        run: python .agents/skills/uncover-anything/scripts/uncover.py selftest --json
+      - name: Blood typecheck & ownership check
+        run: blood check
 
-      - name: Run full unittest suite
-        run: python -m unittest discover -s tests -v
+      - name: Run Blood unit, MemFs, property & fixture tests
+        run: blood test
 
-      - name: Compile C++20 cryptosolver smoke test (POSIX)
-        if: runner.os != 'Windows'
-        run: python .agents/skills/uncover-anything/scripts/uncover.py decipher build-cpp --out /tmp/cpp_cryptosolver && test -x /tmp/cpp_cryptosolver
+      - name: Build native uncover binary
+        run: blood build -o ./uncover && ls -lh ./uncover
+
+      - name: Doctor & offline selftest
+        run: |
+          ./uncover doctor --json
+          ./uncover selftest --json
+
+      - name: Real-world CLI smoke checks (Z13, Ramanujan, Math, Lean 4)
+        run: |
+          ./uncover gate cipher --input examples/cipher_unicity/z13_sample.txt --cipher-model homophonic --alphabet-size 26
+          ./uncover adjudicate ach --input examples/ramanujan_audit/ach_case.json
+          ./uncover integrity full-audit --manifest examples/ramanujan_audit/publication_manifest.json --report examples/ramanujan_audit/report_excerpt.md
+          ./uncover adjudicate publication-gate --manifest examples/ramanujan_audit/publication_manifest.json --report examples/ramanujan_audit/report_excerpt.md
+          ./uncover math eval --expr "zeta(3/2)/zeta(3)"
+          ./uncover math audit-lean --input examples/lean_audit/clean_theorem.lean
+          ./uncover setup --client claude-code --dry-run
 
       - name: POSIX installer dry-run
-        if: runner.os != 'Windows'
         run: ./install.sh --dry-run
 
-      - name: Windows installer dry-run
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: .\install.ps1 -Client claude-code -DryRun
+  verify-windows:
+    runs-on: windows-latest
 
-      - name: Isolated wheel install, doctor, selftest & setup verification
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (Windows)
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip setuptools
-          python -m pip install --no-build-isolation --no-deps .
-          uncover doctor --json
-          uncover selftest --json
-          uncover setup --client claude-code --dry-run
+          irm https://blood-lang.org/install.ps1 | iex
+          echo "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Verify Blood & Clang versions
+        shell: pwsh
+        run: |
+          blood --version
+          clang --version
+
+      - name: Blood check, test & build (Windows)
+        shell: pwsh
+        run: |
+          blood check
+          blood test
+          blood build -o .\uncover.exe
+          .\uncover.exe doctor --json
+          .\uncover.exe selftest --json
+          .\uncover.exe adjudicate publication-gate --manifest examples\ramanujan_audit\publication_manifest.json --report examples\ramanujan_audit\report_excerpt.md
+          .\install.ps1 -Client claude-code -DryRun

@@ -9,18 +9,19 @@ SKILL_DIR="${HOME}/.agents/skills/uncover-anything"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_SKILL="${SCRIPT_DIR}/.agents/skills/uncover-anything"
-SRC_CLI="${SRC_SKILL}/scripts/uncover.py"
+SRC_WORDLIST="${SCRIPT_DIR}/data/english_clean.txt.gz"
 
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [options]
 
-Installs the uncover-anything Agent Skill and the `uncover` CLI symlink.
+Builds the pure-Blood `uncover` native binary (v4.0.0) and installs both the
+binary + bundled 165k wordlist and the uncover-anything Agent Skill.
 
 Options:
-  --prefix DIR      Install CLI symlink into DIR/bin/uncover (default: ~/.local)
+  --prefix DIR      Install compiled `uncover` binary into DIR/bin/uncover (default: ~/.local)
   --skill-dir DIR   Copy skill directory to DIR (default: ~/.agents/skills/uncover-anything)
-  --no-cli          Skip installing the `uncover` symlink
+  --no-cli          Skip compiling and installing the `uncover` binary
   --no-skill        Skip copying the skill directory
   --dry-run         Print actions without modifying the filesystem
   -h, --help        Show this help message
@@ -55,8 +56,18 @@ run_cmd() {
   fi
 }
 
-command -v python3 >/dev/null 2>&1 || { echo "error: python3 (>=3.10) is required" >&2; exit 1; }
-[[ -f "$SRC_CLI" ]] || { echo "error: missing ${SRC_CLI}" >&2; exit 1; }
+if [[ -d "${HOME}/.blood/bin" ]]; then
+  export PATH="${HOME}/.blood/bin:${PATH}"
+fi
+
+if $INSTALL_CLI; then
+  command -v blood >/dev/null 2>&1 || {
+    echo "error: Blood compiler not found on PATH. Install Blood from https://blood-lang.org/install.sh" >&2
+    exit 1
+  }
+fi
+
+[[ -f "${SRC_SKILL}/SKILL.md" ]] || { echo "error: missing ${SRC_SKILL}/SKILL.md" >&2; exit 1; }
 
 if $INSTALL_SKILL; then
   parent_dir="$(dirname "$SKILL_DIR")"
@@ -67,24 +78,26 @@ if $INSTALL_SKILL; then
     run_cmd mv "$SKILL_DIR" "$backup"
   fi
   run_cmd cp -R "$SRC_SKILL" "$SKILL_DIR"
-  run_cmd chmod +x "${SKILL_DIR}/scripts/uncover.py"
   echo "Skill target: ${SKILL_DIR}"
 fi
 
 if $INSTALL_CLI; then
   bin_dir="${PREFIX}/bin"
-  link_target="${SRC_CLI}"
-  if $INSTALL_SKILL; then
-    link_target="${SKILL_DIR}/scripts/uncover.py"
+  share_dir="${PREFIX}/share/uncover-anything"
+  run_cmd mkdir -p "$bin_dir" "$share_dir"
+  if [[ -f "$SRC_WORDLIST" ]]; then
+    run_cmd cp "$SRC_WORDLIST" "${share_dir}/english_clean.txt.gz"
   fi
-  run_cmd mkdir -p "$bin_dir"
-  run_cmd chmod +x "$SRC_CLI"
-  run_cmd ln -sf "$link_target" "${bin_dir}/uncover"
-  echo "CLI symlink: ${bin_dir}/uncover -> ${link_target}"
+  if $DRY_RUN; then
+    printf '[dry-run] (cd %s && blood build -o %s/uncover)\n' "$SCRIPT_DIR" "$bin_dir"
+  else
+    (cd "$SCRIPT_DIR" && blood build -o "${bin_dir}/uncover")
+  fi
+  echo "Compiled native Blood binary: ${bin_dir}/uncover"
 fi
 
 if $DRY_RUN; then
   echo "Dry run complete. No changes made."
 else
-  echo "Done. Verify with: ${PREFIX}/bin/uncover doctor --json"
+  echo "Done. Verify with: ${PREFIX}/bin/uncover doctor --json && ${PREFIX}/bin/uncover selftest --json"
 fi

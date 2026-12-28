@@ -1,0 +1,255 @@
+namespace uncover.science
+
+// Lane D: Scientific Archive Mining & Systematic Falsification
+// (fade-screen, control-positions, field-census, period-sweep, dust-energy-balance).
+
+pub fn run_science(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    if subcmd == "fade-screen" { return cmd_fade_screen(argv) }
+    if subcmd == "control-positions" { return cmd_control_positions(argv) }
+    if subcmd == "field-census" { return cmd_field_census(argv) }
+    if subcmd == "period-sweep" { return cmd_period_sweep(argv) }
+    if subcmd == "dust-energy-balance" { return cmd_dust_energy(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "science ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown science subcommand '${subcmd}'.", "Use fade-screen, control-positions, field-census, period-sweep, or dust-energy-balance.")
+}
+
+priv fn cmd_fade_screen(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science fade-screen", "file_not_found", "user_input", true, "Observations file not found: ${inp}", "Run `uncover schema science fade-screen`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science fade-screen", "invalid_json", "user_input", true, "Invalid JSON in ${inp}.", "Fix JSON.")
+    }
+    let target = uncover.util.json_get_str(root, "target", "UNKNOWN")
+    let rejected: u64 = 0
+    let valid_flux: Vec<f64> = []
+    let valid_err: Vec<f64> = []
+    let arr_opt: Option<view std.json.Value> = if root.get_view("observations") is .Some(a) { .Some(a) } else { root.get_view("epochs") }
+    if arr_opt is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let flag = uncover.util.to_upper_ascii(uncover.util.json_get_str(obj, "flag", "OK"))
+                let flux = uncover.util.json_get_f64(obj, "flux", -9999.0)
+                let ferr = uncover.util.json_get_f64(obj, "flux_err", 1.0)
+                if flag.contains("EARTH") || flag.contains("CALIB") || flag.contains("GAP") || flag.contains("SAT") || flux <= -900.0 {
+                    rejected += 1
+                } else {
+                    valid_flux.push(flux)
+                    valid_err.push(if ferr > 0.0 { ferr } else { 1.0 })
+                }
+            }
+        }
+    }
+    if valid_flux.len() < 2 {
+        return uncover.util.ok_result("ANALYSIS", "science fade-screen", uncover.util.pretty_json("{\"verdict\":\"INSUFFICIENT_CLEAN_EPOCHS\",\"target\":${uncover.util.json_str(target)},\"clean_epochs\":${valid_flux.len()},\"rejected_artifacts\":${rejected}}"))
+    }
+    let first_f = valid_flux[0]
+    let last_f = valid_flux[valid_flux.len() - 1]
+    let e0 = valid_err[0]
+    let e1 = valid_err[valid_err.len() - 1]
+    let comb_err = std.f64.sqrt(e0 * e0 + e1 * e1)
+    let snr_drop = if comb_err > 0.0 { (first_f - last_f) / comb_err } else { 0.0 }
+    let verdict = if snr_drop >= 5.0 { "CANDIDATE_FADE_NEEDS_CONTROL_POSITIONS" } else { "NO_SIGNIFICANT_FADE_DETECTED" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"target\":")
+    uncover.util.push_json_str(mut b, target)
+    b.push_str(",\"clean_epochs\":")
+    b.push_u64(valid_flux.len())
+    b.push_str(",\"rejected_artifacts\":")
+    b.push_u64(rejected)
+    b.push_str(",\"first_flux\":")
+    b.push_str(uncover.util.fmt_f64(first_f, 4))
+    b.push_str(",\"last_flux\":")
+    b.push_str(uncover.util.fmt_f64(last_f, 4))
+    b.push_str(",\"snr_drop\":")
+    b.push_str(uncover.util.fmt_f64(snr_drop, 3))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "science fade-screen", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_control_positions(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science control-positions", "file_not_found", "user_input", true, "Controls JSON not found: ${inp}", "Run `uncover schema science control-positions`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science control-positions", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let target_d = uncover.util.json_get_f64(root, "target_delta", 0.0)
+    let vals: Vec<f64> = []
+    if root.get_view("controls") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                vals.push(uncover.util.json_get_f64(it.to_owned(), "delta", 0.0))
+            }
+        }
+    }
+    let n = vals.len()
+    let mean: f64 = 0.0
+    for x in vals { mean += x }
+    if n > 0 { mean = mean / n.to_f64() }
+    let var: f64 = 0.0
+    for x in vals {
+        let d = x - mean
+        var += d * d
+    }
+    let sd = if n > 1 { std.f64.sqrt(var / (n - 1).to_f64()) } else { 0.0 }
+    let z = if sd > 0.0 { (target_d - mean) / sd } else { 0.0 }
+    let abs_z = if z < 0.0 { -z } else { z }
+    let verdict = if n < 30 {
+        "FAIL_INSUFFICIENT_CONTROLS_NEED_AT_LEAST_30"
+    } else if abs_z >= 3.0 {
+        "TARGET_EXCEEDS_MATCHED_CONTROLS"
+    } else {
+        "CONSISTENT_WITH_BACKGROUND_SYSTEMATICS"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"control_count\":")
+    b.push_u64(n)
+    b.push_str(",\"control_mean\":")
+    b.push_str(uncover.util.fmt_f64(mean, 5))
+    b.push_str(",\"control_std\":")
+    b.push_str(uncover.util.fmt_f64(sd, 5))
+    b.push_str(",\"target_z_score\":")
+    b.push_str(uncover.util.fmt_f64(z, 3))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "science control-positions", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_field_census(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science field-census", "file_not_found", "user_input", true, "Census JSON not found: ${inp}", "Pass --input census.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science field-census", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let faders: u64 = 0
+    let brighteners: u64 = 0
+    let pm_rejected: u64 = 0
+    let total: u64 = 0
+    if root.get_view("sources") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                total += 1
+                let dm = uncover.util.json_get_f64(obj, "delta_mag", 0.0)
+                let pm = uncover.util.json_get_f64(obj, "pm_mas_yr", 0.0)
+                if pm > 10.0 { pm_rejected += 1 }
+                else if dm >= 1.5 { faders += 1 }
+                else if dm <= -1.5 { brighteners += 1 }
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"BIDIRECTIONAL_CENSUS_COMPLETE\",\"total_sources\":")
+    b.push_u64(total)
+    b.push_str(",\"fading_outliers\":")
+    b.push_u64(faders)
+    b.push_str(",\"brightening_outliers\":")
+    b.push_u64(brighteners)
+    b.push_str(",\"high_pm_foreground_rejected\":")
+    b.push_u64(pm_rejected)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "science field-census", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_period_sweep(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science period-sweep", "file_not_found", "user_input", true, "Lightcurve JSON not found: ${inp}", "Pass --input lightcurve.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science period-sweep", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let times: Vec<f64> = []
+    let vals: Vec<f64> = []
+    if root.get_view("times") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(x) { times.push(x.as_f64() ?? 0.0) }
+        }
+    }
+    if root.get_view("values") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(x) { vals.push(x.as_f64() ?? 0.0) }
+        }
+    }
+    let n = if times.len() < vals.len() { times.len() } else { vals.len() }
+    let mean: f64 = 0.0
+    for i in 0..n { mean += vals[i] }
+    if n > 0 { mean = mean / n.to_f64() }
+    let best_period: f64 = 0.0
+    let best_power: f64 = 0.0
+    if n >= 4 {
+        for pi in 1..200u64 {
+            let per = pi.to_f64() * 0.5
+            let c_sum: f64 = 0.0
+            let s_sum: f64 = 0.0
+            for i in 0..n {
+                let ang = 2.0 * std.f64.PI * times[i] / per
+                let dv = vals[i] - mean
+                c_sum += dv * std.f64.cos(ang)
+                s_sum += dv * std.f64.sin(ang)
+            }
+            let pwr = (c_sum * c_sum + s_sum * s_sum) / n.to_f64()
+            if pwr > best_power {
+                best_power = pwr
+                best_period = per
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"PERIOD_SWEEP_COMPLETE\",\"points\":")
+    b.push_u64(n)
+    b.push_str(",\"best_trial_period\":")
+    b.push_str(uncover.util.fmt_f64(best_period, 3))
+    b.push_str(",\"peak_fourier_power\":")
+    b.push_str(uncover.util.fmt_f64(best_power, 5))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "science period-sweep", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_dust_energy(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science dust-energy-balance", "file_not_found", "user_input", true, "SED JSON not found: ${inp}", "Pass --input sed.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "science dust-energy-balance", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let opt_lost = uncover.util.json_get_f64(root, "optical_luminosity_lost_lsun", 0.0)
+    let ir_lim = uncover.util.json_get_f64(root, "mid_ir_upper_limit_lsun", 0.0)
+    let ratio = if opt_lost > 0.0 { ir_lim / opt_lost } else { 1.0 }
+    let verdict = if ratio < 0.10 { "WARM_DUST_OBSCURATION_DISFAVORED_CHECK_COLD_DUST" } else { "DUST_OBSCURATION_CONSISTENT_WITH_ENERGY_BUDGET" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"optical_luminosity_lost_lsun\":")
+    b.push_str(uncover.util.fmt_f64(opt_lost, 2))
+    b.push_str(",\"mid_ir_upper_limit_lsun\":")
+    b.push_str(uncover.util.fmt_f64(ir_lim, 2))
+    b.push_str(",\"ir_to_optical_ratio\":")
+    b.push_str(uncover.util.fmt_f64(ratio, 5))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "science dust-energy-balance", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

@@ -43,17 +43,16 @@ uncover decipher audit-ledger --input khipu_cords.json --system khipu_physical -
 uncover decipher verify-calendar --long-count 9.15.10.0.0 --expected-cr "3 Ajaw 3 Mol" --gmt 584283 --cycles 260,365,584 --case ./case --summary
 ```
 
-## 4. Historical Cryptanalysis & C++20 Solver (`M10`–`M13`)
+## 4. Historical Cryptanalysis & Native Blood Solver (`M10`–`M13`)
 
 1. **Algebraic Elimination First (`M11`):** Rule out periodic Vigenère/Beaufort/Hill/autokey families using exact cribs before spending compute.
 2. **2D Geometry & Cross-Key Scans (`M12`):** Inspect grid factorizations (e.g., `14×14`), compass angle opposition, and cross-document key leakage against hypergeometric / Monte Carlo nulls.
 3. **Word-Initialism Bayes Factor (`M13`):** On short (`<80` char) uppercase strings, test multi-language word-initialism models + human copying/eye-skip strikeouts before assuming transposition/substitution. Sanity-check cross-entropy against $\log_2 |V|$.
-4. **Mandatory Positive Control + Shuffled Null (`M10`):** Never interpret a solver score without first cracking a length-matched synthetic positive control blind and logging `--seed`. Never claim "blind key recovery" if block geometry/width came from a same-folder key sheet.
+4. **Mandatory Positive Control + Shuffled Null (`M10`):** Never interpret a solver score without first cracking a length-matched synthetic positive control blind and logging `--seed`. Never claim "blind key recovery" if block geometry/width came from a same-folder key sheet. The hill-climbing solver runs directly inside the native LLVM-compiled Blood binary (`uncover decipher calibrated-solve`).
 
 ```bash
 uncover decipher algebraic-crib --ciphertext "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --max-period 48 --case ./case --summary
 uncover decipher geometry-anomalies --input grid.txt --token-mode space --cols 14 --rare-max 2 --case ./case --summary
 uncover decipher initialism-bayes --text "WRGOABABDMLIAOIWTBIMPANETPMLIABOAIAQCITTMTSAMSTGAB" --case ./case --summary
 uncover decipher calibrated-solve --input cipher.txt --restarts 16 --steps 2500 --seed 42 --case ./case --summary
-uncover decipher build-cpp --out ./case/analysis/cpp_cryptosolver
 ```

@@ -1,0 +1,526 @@
+namespace uncover.integrity
+
+/// Result of running the full historical & epistemic integrity audit on a manifest.
+pub struct IntegrityAudit {
+    pub passed: bool
+    pub violations: Vec<str>
+    pub warnings: Vec<str>
+    pub independent_root_count: u64
+    pub declared_novelty: str
+    pub effective_novelty: str
+    pub claim_count: u64
+    pub unresolved_objections: u64
+    pub has_material_gaps: bool
+    pub json: str
+}
+
+fn contains_ci(haystack: str, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    let h = uncover.util.to_lower_ascii(haystack)
+    let n = uncover.util.to_lower_ascii(needle)
+    h.contains(n)
+}
+
+fn has_nonempty_str(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(child) {
+        if child.as_str() is .Some(s) {
+            return !s.trim().is_empty()
+        }
+    }
+    false
+}
+
+fn array_len(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(child) {
+        if child.is_array() {
+            return child.len()
+        }
+    }
+    0
+}
+
+fn check_source_lineage(m: std.json.Value, mut violations: Vec<str>, mut warnings: Vec<str>) -> u64 {
+    let root_of_source: Map<str, str> = Map.new()
+    let phys_counted: Set<str> = Set.new()
+    let independent_roots: Set<str> = Set.new()
+    let total_sources: u64 = 0
+
+    if m.get_view("source_lineage") is .Some(arr) {
+        if arr.is_array() {
+            total_sources = arr.len()
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(item_v) {
+                    let item = item_v.to_owned()
+                    let sid = uncover.util.json_get_str(item, "source_id", "SRC_${i}")
+                    let phys = uncover.util.json_get_str(item, "physical_collection_id", sid.clone())
+                    let counted = uncover.util.json_get_bool(item, "counted_as_independent_corroboration", false)
+                    let derived_n = array_len(item, "derived_from")
+                    let stype = uncover.util.json_get_str(item, "source_type", "")
+
+                    let root_id = phys.clone()
+                    if derived_n > 0 {
+                        if item.get_view("derived_from") is .Some(df) {
+                            if df.at_view(0) is .Some(first_v) {
+                                if first_v.to_owned().as_str() is .Some(first_s) {
+                                    if !first_s.is_empty() { root_id = first_s }
+                                }
+                            }
+                        }
+                    }
+                    root_of_source.insert(sid.clone(), root_id.clone())
+
+                    if counted {
+                        if derived_n > 0 {
+                            violations.push("DERIVED_SOURCE_DOUBLE_COUNTED: ${sid} has derived_from entries but is marked counted_as_independent_corroboration=true")
+                        }
+                        if stype == "internal_research_output" {
+                            violations.push("INTERNAL_OUTPUT_COUNTED_AS_INDEPENDENT: ${sid} is an internal_research_output")
+                        }
+                        if phys_counted.contains(phys) {
+                            violations.push("DUPLICATE_PHYSICAL_COLLECTION_COUNTED: ${sid} shares physical_collection_id '${phys}' with another counted source")
+                        } else {
+                            let _ = phys_counted.insert(phys.clone())
+                            let _ = independent_roots.insert(root_id.clone())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check claimed_independent_source_groups
+    if m.get_view("claimed_independent_source_groups") is .Some(groups) {
+        if groups.is_array() {
+            for i in 0..groups.len() {
+                if groups.at_view(i) is .Some(gv) {
+                    let g = gv.to_owned()
+                    let gid = uncover.util.json_get_str(g, "group_id", "GRP_${i}")
+                    let claimed = uncover.util.json_get_u64(g, "claimed_independent_count", 0)
+                    let distinct_roots: Set<str> = Set.new()
+                    if g.get_view("source_ids") is .Some(sids) {
+                        if sids.is_array() {
+                            for j in 0..sids.len() {
+                                if sids.at_view(j) is .Some(sv) {
+                                    if sv.to_owned().as_str() is .Some(sid) {
+                                        let r = if root_of_source.get_view(sid) is .Some(rv) { rv.to_owned() } else { sid.clone() }
+                                        let _ = distinct_roots.insert(r)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if distinct_roots.len() > 0 && claimed > distinct_roots.len() {
+                        violations.push("INFLATED_SOURCE_GROUP_COUNT: ${gid} claims ${claimed} independent sources but collapses to ${distinct_roots.len()} root physical collection(s)")
+                    }
+                }
+            }
+        }
+    }
+
+    // Check archive_accessibility_checks (never treat failed/paywalled/blocked retrieval as negative evidence)
+    if m.get_view("archive_accessibility_checks") is .Some(checks) {
+        if checks.is_array() {
+            for i in 0..checks.len() {
+                if checks.at_view(i) is .Some(cv) {
+                    let c = cv.to_owned()
+                    let aname = uncover.util.json_get_str(c, "archive_name", "archive_${i}")
+                    let rstat = uncover.util.to_lower_ascii(uncover.util.json_get_str(c, "retrieval_status", ""))
+                    let neg = uncover.util.json_get_bool(c, "treated_as_negative_result", false)
+                    let ok_status = rstat == "success" || rstat == "online_accessible" || rstat == "retrieved"
+                    if !ok_status && neg {
+                        violations.push("INACCESSIBLE_RETRIEVAL_TREATED_AS_NEGATIVE_EVIDENCE: '${aname}' had status '${rstat}' but treated_as_negative_result=true")
+                    }
+                }
+            }
+        }
+    }
+
+    if total_sources == 0 {
+        warnings.push("No source_lineage entries declared in manifest.")
+    }
+    independent_roots.len()
+}
+
+fn check_claim_registry(m: std.json.Value, mut violations: Vec<str>, mut warnings: Vec<str>) -> u64 {
+    let required: Vec<str> = [
+        "claim_id",
+        "epistemic_type",
+        "exact_assertion",
+        "original_source",
+        "supporting_sources",
+        "contradictory_sources",
+        "source_independence",
+        "evidence_quality",
+        "verification_status",
+        "confidence_justification",
+        "remaining_uncertainty",
+    ]
+    let exec_conf = uncover.util.to_lower_ascii(uncover.util.json_get_str(m, "executive_summary_confidence", ""))
+    let count: u64 = 0
+    if m.get_view("claim_registry") is .Some(arr) {
+        if arr.is_array() {
+            count = arr.len()
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(cv) {
+                    let c = cv.to_owned()
+                    let cid = uncover.util.json_get_str(c, "claim_id", "CLM_${i}")
+                    for req in required {
+                        if c.get_view(req) is .None {
+                            violations.push("CLAIM_MISSING_REQUIRED_FIELD: ${cid} missing '${req}'")
+                        }
+                    }
+                    let is_central = uncover.util.json_get_bool(c, "is_central_claim", false)
+                    let vstat = uncover.util.to_lower_ascii(uncover.util.json_get_str(c, "verification_status", ""))
+                    let eq = uncover.util.to_lower_ascii(uncover.util.json_get_str(c, "evidence_quality", ""))
+                    if is_central && (exec_conf == "high" || exec_conf == "very_high") {
+                        if vstat == "unverified" || eq == "unverified_speculative" {
+                            violations.push("EXECUTIVE_SUMMARY_EXCEEDS_CENTRAL_CLAIM_CEILING: executive_summary_confidence='${exec_conf}' but central claim ${cid} is '${vstat}/${eq}'")
+                        }
+                    }
+                    if !has_nonempty_str(c, "permitted_publication_wording") {
+                        warnings.push("Claim ${cid} has no permitted_publication_wording.")
+                    }
+                }
+            }
+        }
+    }
+    if count == 0 {
+        violations.push("CLAIM_REGISTRY_EMPTY: at least one 11-field claim entry is required")
+    }
+    count
+}
+
+fn check_originality(
+    m: std.json.Value,
+    mut violations: Vec<str>,
+    mut warnings: Vec<str>,
+) -> (str, str, bool) {
+    let decl_a = uncover.util.json_get_str(m, "declared_novelty_classification", "")
+    let decl_b = uncover.util.json_get_str(m, "novelty_classification", "")
+    let declared = if !decl_a.is_empty() { decl_a } else if !decl_b.is_empty() { decl_b } else { "NOVELTY_UNVERIFIED" }
+    let decl_up = uncover.util.to_upper_ascii(declared.clone())
+
+    let has_gaps = false
+    let gap_reasons: Vec<str> = []
+
+    if m.get_view("unresolved_novelty_uncertainties") is .Some(u) {
+        if u.is_array() && u.len() > 0 {
+            has_gaps = true
+            gap_reasons.push("${u.len()} unresolved_novelty_uncertainties")
+        }
+    }
+
+    if m.get_view("prior_art_audit") is .Some(pa_v) {
+        let pa = pa_v.to_owned()
+        let mrg = array_len(pa, "material_research_gaps")
+        if mrg > 0 {
+            has_gaps = true
+            gap_reasons.push("${mrg} material_research_gaps")
+        }
+        let fails = array_len(pa, "failed_or_inaccessible_searches")
+        if fails > 0 {
+            has_gaps = true
+            gap_reasons.push("${fails} failed_or_inaccessible_searches")
+        }
+        let trunc = array_len(pa, "api_truncation_or_pagination_gaps")
+        if trunc > 0 {
+            has_gaps = true
+            gap_reasons.push("${trunc} api_truncation_or_pagination_gaps")
+        }
+        if uncover.util.json_get_bool(pa, "absence_of_search_results_treated_as_proof", false) {
+            violations.push("ABSENCE_OF_SEARCH_RESULTS_TREATED_AS_PROOF: absence of search hits cannot prove historical novelty")
+        }
+        if uncover.util.json_get_bool(pa, "open_catalogue_status_only", false) {
+            has_gaps = true
+            if decl_up != "NOVELTY_UNVERIFIED" && decl_up != "PREVIOUSLY_PUBLISHED" && decl_up != "KNOWN_PRIOR_ART" {
+                violations.push("OPEN_CATALOGUE_ONLY_NOVELTY_CLAIM: open_catalogue_status_only=true cannot support '${declared}'")
+            }
+        }
+        if pa.get_view("vectors") is .Some(vecs) {
+            match vecs.to_owned() {
+                .Object { keys, values } => {
+                    for idx in 0..keys.len() {
+                        let k = keys[idx]
+                        let vobj = values[idx]
+                        let queried = uncover.util.json_get_bool(vobj.clone(), "actually_queried", false)
+                        let st = uncover.util.to_lower_ascii(uncover.util.json_get_str(vobj, "status", ""))
+                        if !queried || st == "incomplete" || st == "partial" || st == "failed" || st == "not_queried" || st == "unverified" {
+                            has_gaps = true
+                            gap_reasons.push("vector '${k}' status='${st}'")
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        has_gaps = true
+        warnings.push("prior_art_audit section missing; defaulting to material research gaps present.")
+    }
+
+    // Check numerical originality probability firewall
+    if m.get_view("numerical_originality_probability") is .Some(np_v) {
+        let np = np_v.to_owned()
+        if !np.is_null() {
+            let basis = uncover.util.to_lower_ascii(uncover.util.json_get_str(m, "originality_probability_statistical_basis", ""))
+            if basis.is_empty() || basis.starts_with("none") {
+                violations.push("UNSUBSTANTIATED_NUMERICAL_ORIGINALITY_PROBABILITY: numeric probability supplied without statistical basis")
+            }
+        }
+    }
+
+    let safe_classes = decl_up == "NOVELTY_UNVERIFIED"
+        || decl_up == "PREVIOUSLY_PUBLISHED"
+        || decl_up == "KNOWN_PRIOR_ART"
+        || decl_up == "NOT_NOVEL"
+        || decl_up == "ALREADY_DOCUMENTED"
+
+    let effective = if has_gaps && !safe_classes {
+        violations.push("NOVELTY_UNVERIFIED_OVERRIDE_BLOCKED: declared '${declared}' despite material gaps (${std.text.join(gap_reasons, "; ")})")
+        "NOVELTY_UNVERIFIED"
+    } else {
+        declared.clone()
+    }
+
+    if !uncover.util.json_get_bool(m, "independent_external_verification", false) {
+        warnings.push("independent_external_verification=false; automated scripts are not external peer review.")
+    }
+
+    (declared, effective, has_gaps)
+}
+
+fn check_adversarial_review(
+    m: std.json.Value,
+    report_text: Option<str>,
+    mut violations: Vec<str>,
+    mut warnings: Vec<str>,
+) -> u64 {
+    let required_qs: Vec<str> = [
+        "invalidation_evidence",
+        "already_documented_risk",
+        "indexing_vs_novelty",
+        "inaccessible_material_assumptions",
+        "planned_vs_completed_event",
+        "source_independence_challenge",
+        "less_sensational_explanation",
+        "skeptical_historian_first_challenge",
+        "single_source_withdrawal_impact",
+    ]
+    let unresolved: u64 = 0
+    if m.get_view("adversarial_review") is .Some(ar_v) {
+        let ar = ar_v.to_owned()
+        if ar.get_view("questions") is .Some(qs_v) {
+            let qs = qs_v.to_owned()
+            for qk in required_qs {
+                if qs.get_view(qk) is .Some(qv) {
+                    let q = qv.to_owned()
+                    let st = uncover.util.to_lower_ascii(uncover.util.json_get_str(q, "status", ""))
+                    if st != "addressed" && !has_nonempty_str(q, "strongest_objection") {
+                        violations.push("ADVERSARIAL_QUESTION_UNADDRESSED: '${qk}' must be addressed with strongest_objection")
+                    }
+                    let res = uncover.util.to_lower_ascii(uncover.util.json_get_str(q, "resolution_status", ""))
+                    let phrase = uncover.util.json_get_str(q, "visible_in_report_phrase", "")
+                    if res == "unresolved" || res == "narrowed" || res == "open" {
+                        unresolved += 1
+                        if report_text is .Some(ref_rep) {
+                            if phrase.trim().is_empty() {
+                                violations.push("HIDDEN_ADVERSARIAL_OBJECTION: '${qk}' (${res}) missing visible_in_report_phrase")
+                            } else if !contains_ci(ref_rep, phrase) {
+                                violations.push("HIDDEN_ADVERSARIAL_OBJECTION: '${qk}' (${res}) phrase '${phrase}' not visible in report")
+                            }
+                        } else if phrase.trim().is_empty() {
+                            warnings.push("Adversarial question '${qk}' (${res}) has no visible_in_report_phrase.")
+                        }
+                    }
+                } else {
+                    violations.push("MISSING_ADVERSARIAL_QUESTION: required 9-question key '${qk}' not found")
+                }
+            }
+        } else {
+            violations.push("MISSING_ADVERSARIAL_REVIEW_QUESTIONS: adversarial_review.questions missing")
+        }
+    } else {
+        violations.push("MISSING_ADVERSARIAL_REVIEW: 9-question adversarial_review section required")
+    }
+    unresolved
+}
+
+/// Core reusable integrity audit on a parsed manifest JSON value and optional report markdown.
+pub fn audit_manifest_value(m: std.json.Value, report_text: Option<str>) -> IntegrityAudit {
+    let violations: Vec<str> = []
+    let warnings: Vec<str> = []
+
+    let roots = check_source_lineage(m.clone(), mut violations, mut warnings)
+    let claims = check_claim_registry(m.clone(), mut violations, mut warnings)
+    let orig = check_originality(m.clone(), mut violations, mut warnings)
+    let declared_nov = orig.0
+    let effective_nov = orig.1
+    let has_gaps = orig.2
+    let unresolved = check_adversarial_review(m.clone(), report_text, mut violations, mut warnings)
+    let passed = violations.is_empty()
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"status\":")
+    uncover.util.push_json_str(mut b, if passed { "PASS" } else { "BLOCKED" })
+    b.push_str(",\"passed\":")
+    b.push_str(if passed { "true" } else { "false" })
+    b.push_str(",\"case_id\":")
+    uncover.util.push_json_str(mut b, uncover.util.json_get_str(m, "case_id", ""))
+    b.push_str(",\"independent_root_count\":")
+    b.push_u64(roots)
+    b.push_str(",\"claim_count\":")
+    b.push_u64(claims)
+    b.push_str(",\"declared_novelty_classification\":")
+    uncover.util.push_json_str(mut b, declared_nov)
+    b.push_str(",\"effective_novelty_classification\":")
+    uncover.util.push_json_str(mut b, effective_nov)
+    b.push_str(",\"has_material_research_gaps\":")
+    b.push_str(if has_gaps { "true" } else { "false" })
+    b.push_str(",\"unresolved_or_narrowed_objections\":")
+    b.push_u64(unresolved)
+    b.push_str(",\"violation_count\":")
+    b.push_u64(violations.len())
+    b.push_str(",\"violations\":")
+    b.push_str(uncover.util.json_str_array(violations.clone()))
+    b.push_str(",\"warnings\":")
+    b.push_str(uncover.util.json_str_array(warnings.clone()))
+    b.push_str("}")
+    let js = uncover.util.pretty_json(b.to_str() ?? "{}")
+    IntegrityAudit {
+        passed: passed,
+        violations: violations,
+        warnings: warnings,
+        independent_root_count: roots,
+        declared_novelty: declared_nov,
+        effective_novelty: effective_nov,
+        claim_count: claims,
+        unresolved_objections: unresolved,
+        has_material_gaps: has_gaps,
+        json: js,
+    }
+}
+
+fn load_manifest_path(p: uncover.util.ParsedArgs) -> str {
+    let a = p.get_or("--manifest", "")
+    if !a.is_empty() { return a }
+    let b = p.get_or("--input", "")
+    if !b.is_empty() { return b }
+    if !p.positionals.is_empty() { return p.positionals[0].clone() }
+    ""
+}
+
+pub fn run_integrity(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let cmd_name = "integrity ${subcmd}"
+    let mpath = load_manifest_path(p.clone())
+    if mpath.is_empty() {
+        return uncover.util.err_result(2, "integrity", cmd_name, "MISSING_ARGUMENT", "bad_input", false,
+            "Provide --manifest <manifest.json> (or --input <file.json>).",
+            "Pass --manifest examples/ramanujan_audit/publication_manifest.json.")
+    }
+    let raw_opt = uncover.util.read_text_opt(mpath.clone())
+    if raw_opt is .None {
+        return uncover.util.err_result(2, "integrity", cmd_name, "MISSING_INPUT", "bad_input", false,
+            "Cannot read manifest '${mpath}'.", "Check the path and retry.")
+    }
+    let raw = raw_opt ?? ""
+    let parsed = uncover.util.json_parse_opt(raw)
+    if parsed is .None {
+        return uncover.util.err_result(2, "integrity", cmd_name, "INVALID_JSON", "bad_input", false,
+            "Manifest '${mpath}' is not valid JSON.", "Fix JSON syntax in the manifest.")
+    }
+    let m = parsed ?? std.json.Value.Null
+
+    let report_path = p.get_or("--report", "")
+    let report_opt: Option<str> = if !report_path.is_empty() {
+        let rt = uncover.util.read_text_opt(report_path.clone())
+        if rt is .None {
+            return uncover.util.err_result(2, "integrity", cmd_name, "MISSING_INPUT", "bad_input", false,
+                "Cannot read report '${report_path}'.", "Check --report path.")
+        }
+        rt
+    } else {
+        .None
+    }
+
+    if subcmd == "source-lineage" {
+        let viols: Vec<str> = []
+        let warns: Vec<str> = []
+        let roots = check_source_lineage(m, mut viols, mut warns)
+        let ok = viols.is_empty()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":")
+        uncover.util.push_json_str(mut b, if ok { "PASS" } else { "BLOCKED" })
+        b.push_str(",\"independent_root_count\":")
+        b.push_u64(roots)
+        b.push_str(",\"violations\":")
+        b.push_str(uncover.util.json_str_array(viols))
+        b.push_str(",\"warnings\":")
+        b.push_str(uncover.util.json_str_array(warns))
+        b.push_str("}")
+        return uncover.util.code_result(if ok { 0 } else { 1 }, "integrity", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if subcmd == "claim-registry" {
+        let viols: Vec<str> = []
+        let warns: Vec<str> = []
+        let cnt = check_claim_registry(m, mut viols, mut warns)
+        let ok = viols.is_empty()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":")
+        uncover.util.push_json_str(mut b, if ok { "PASS" } else { "BLOCKED" })
+        b.push_str(",\"claim_count\":")
+        b.push_u64(cnt)
+        b.push_str(",\"violations\":")
+        b.push_str(uncover.util.json_str_array(viols))
+        b.push_str(",\"warnings\":")
+        b.push_str(uncover.util.json_str_array(warns))
+        b.push_str("}")
+        return uncover.util.code_result(if ok { 0 } else { 1 }, "integrity", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if subcmd == "originality-audit" {
+        let viols: Vec<str> = []
+        let warns: Vec<str> = []
+        let res = check_originality(m, mut viols, mut warns)
+        let ok = viols.is_empty()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":")
+        uncover.util.push_json_str(mut b, if ok { "PASS" } else { "BLOCKED" })
+        b.push_str(",\"declared_novelty_classification\":")
+        uncover.util.push_json_str(mut b, res.0)
+        b.push_str(",\"effective_novelty_classification\":")
+        uncover.util.push_json_str(mut b, res.1)
+        b.push_str(",\"has_material_research_gaps\":")
+        b.push_str(if res.2 { "true" } else { "false" })
+        b.push_str(",\"violations\":")
+        b.push_str(uncover.util.json_str_array(viols))
+        b.push_str(",\"warnings\":")
+        b.push_str(uncover.util.json_str_array(warns))
+        b.push_str("}")
+        return uncover.util.code_result(if ok { 0 } else { 1 }, "integrity", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if subcmd == "adversarial-review" {
+        let viols: Vec<str> = []
+        let warns: Vec<str> = []
+        let unres = check_adversarial_review(m, report_opt, mut viols, mut warns)
+        let ok = viols.is_empty()
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"status\":")
+        uncover.util.push_json_str(mut b, if ok { "PASS" } else { "BLOCKED" })
+        b.push_str(",\"unresolved_or_narrowed_objections\":")
+        b.push_u64(unres)
+        b.push_str(",\"violations\":")
+        b.push_str(uncover.util.json_str_array(viols))
+        b.push_str(",\"warnings\":")
+        b.push_str(uncover.util.json_str_array(warns))
+        b.push_str("}")
+        return uncover.util.code_result(if ok { 0 } else { 1 }, "integrity", cmd_name, uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    if subcmd == "full-audit" {
+        let audit = audit_manifest_value(m, report_opt)
+        return uncover.util.code_result(if audit.passed { 0 } else { 1 }, "integrity", cmd_name, audit.json)
+    }
+
+    uncover.util.err_result(2, "integrity", cmd_name, "UNKNOWN_SUBCOMMAND", "bad_input", false,
+        "Unknown integrity subcommand '${subcmd}'.",
+        "Use one of: source-lineage, claim-registry, originality-audit, adversarial-review, full-audit.")
+}

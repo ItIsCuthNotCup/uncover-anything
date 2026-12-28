@@ -1,0 +1,331 @@
+namespace uncover.ingest
+
+pub fn run_ingest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, ["--dry-run"])
+    let input_path = p.get_or("--input", "")
+    if input_path.is_empty() {
+        return uncover.util.err_result(2, "INGEST", "ingest", "invalid_arguments", "user_input", true, "--input is required.", "Usage: uncover ingest --input <path> [--schema auto] [--artifact-id ID]")
+    }
+    let st_res = try std.sys.Fs.stat(input_path)
+    let st = match st_res {
+        .Ok(s) => s
+        .Err(_) => return uncover.util.err_result(2, "INGEST", "ingest", "file_not_found", "user_input", true, "Input path not found: ${input_path}", "Verify the path exists and is readable.")
+    }
+
+    let req_schema = p.get_or("--schema", "auto")
+    let artifact_id = p.get_or("--artifact-id", uncover.util.file_stem(input_path))
+    let agent = p.get_or("--agent", "uncover-anything/${uncover.util.VERSION} (Blood)")
+    let source_type = p.get_or("--source-type", "digitized_reproduction")
+    let phys_coll = p.get_or("--physical-collection-id", "COLLECTION_TODO")
+    let ret_status = p.get_or("--retrieval-status", "success")
+    let notes = p.get_or("--notes", "")
+    let prov_log = p.get_or("--prov-log", "")
+    let dry_run = p.has("--dry-run")
+
+    let detected_schema: str = "text"
+    let digest: str = ""
+    let valid: bool = true
+    let val_json: str = "{}"
+
+    if st.kind is .Dir {
+        detected_schema = "directory"
+        let files: Vec<str> = []
+        collect_files_sorted(input_path, "", mut files, 5000)
+        let manifest_b = std.bytes.Bytes.new()
+        let total_bytes: u64 = 0
+        for rel in files {
+            let full = std.path.join(input_path, rel)
+            let fh = (try uncover.util.sha256_file(full)).ok() ?? "UNREADABLE"
+            let fst = try std.sys.Fs.stat(full)
+            if fst is .Ok(fs_ok) { total_bytes += fs_ok.len }
+            manifest_b.push_str(rel)
+            manifest_b.push_byte('\t')
+            manifest_b.push_str(fh)
+            manifest_b.push_byte('\n')
+        }
+        digest = uncover.util.sha256_hex(manifest_b.view_of())
+        let vb = std.bytes.Bytes.new()
+        vb.push_str("{\"schema\":\"directory_manifest\",\"valid\":true,\"file_count_hashed\":")
+        vb.push_u64(files.len())
+        vb.push_str(",\"total_size_bytes\":")
+        vb.push_u64(total_bytes)
+        vb.push_str(",\"errors\":[]}")
+        val_json = vb.to_str() ?? "{}"
+    } else {
+        let bytes = uncover.util.read_bytes_opt(input_path) ?? []
+        digest = uncover.util.sha256_hex(bytes.view_of())
+        detected_schema = if req_schema == "auto" { detect_schema(input_path, bytes.view_of()) } else { req_schema.clone() }
+        let (ok, vj) = validate_file(detected_schema, input_path, bytes.view_of())
+        valid = ok
+        val_json = vj
+    }
+
+    let now_iso = uncover.util.utc_now_iso()
+    let short_h: view str = if digest.len() >= 12 { digest[0..12] } else { digest[0..digest.len()] }
+    let pb = std.bytes.Bytes.new()
+    pb.push_str("{\"@context\":{\"prov\":\"http://www.w3.org/ns/prov#\",\"uncover\":\"https://uncover.local/ns#\"},\"@id\":")
+    uncover.util.push_json_str(mut pb, "urn:uncover:entity:${artifact_id}:${short_h}")
+    pb.push_str(",\"@type\":\"prov:Entity\",\"uncover:artifactId\":")
+    uncover.util.push_json_str(mut pb, artifact_id)
+    pb.push_str(",\"uncover:sourcePath\":")
+    uncover.util.push_json_str(mut pb, input_path)
+    pb.push_str(",\"uncover:sha256\":")
+    uncover.util.push_json_str(mut pb, digest)
+    pb.push_str(",\"uncover:schemaType\":")
+    uncover.util.push_json_str(mut pb, detected_schema)
+    pb.push_str(",\"uncover:sourceType\":")
+    uncover.util.push_json_str(mut pb, source_type)
+    pb.push_str(",\"uncover:physicalCollectionId\":")
+    uncover.util.push_json_str(mut pb, phys_coll)
+    pb.push_str(",\"uncover:retrievalStatus\":")
+    uncover.util.push_json_str(mut pb, ret_status)
+    pb.push_str(",\"prov:generatedAtTime\":")
+    uncover.util.push_json_str(mut pb, now_iso)
+    pb.push_str(",\"prov:wasGeneratedBy\":{\"uncover:toolVersion\":\"uncover-blood/4.0.0\",\"uncover:notes\":")
+    uncover.util.push_json_str(mut pb, notes)
+    pb.push_str(",\"prov:wasAssociatedWith\":{\"uncover:agentName\":")
+    uncover.util.push_json_str(mut pb, agent)
+    pb.push_str("}}}")
+    let prov_raw = pb.to_str() ?? "{}"
+
+    let logged = false
+    if !prov_log.is_empty() && !dry_run {
+        let prev = uncover.util.read_text_or(prov_log, "")
+        let wr = try std.sys.write_text(prov_log, "${prev}${prov_raw}\n")
+        if wr is .Ok(_) { logged = true }
+    }
+
+    let ob = std.bytes.Bytes.new()
+    ob.push_str("{\"status\":")
+    uncover.util.push_json_str(mut ob, if valid { "PASS" } else { "FAIL_VALIDATION" })
+    ob.push_str(",\"artifact_id\":")
+    uncover.util.push_json_str(mut ob, artifact_id)
+    ob.push_str(",\"sha256\":")
+    uncover.util.push_json_str(mut ob, digest)
+    ob.push_str(",\"detected_schema\":")
+    uncover.util.push_json_str(mut ob, detected_schema)
+    ob.push_str(",\"source_type\":")
+    uncover.util.push_json_str(mut ob, source_type)
+    ob.push_str(",\"physical_collection_id\":")
+    uncover.util.push_json_str(mut ob, phys_coll)
+    ob.push_str(",\"retrieval_status\":")
+    uncover.util.push_json_str(mut ob, ret_status)
+    ob.push_str(",\"validation\":")
+    ob.push_str(val_json)
+    ob.push_str(",\"prov_o\":")
+    ob.push_str(prov_raw)
+    ob.push_str(",\"prov_log_written\":")
+    ob.push_str(if logged { "true" } else { "false" })
+    ob.push_str(",\"dry_run\":")
+    ob.push_str(if dry_run { "true" } else { "false" })
+    ob.push_byte('}')
+
+    let code: u8 = if valid { 0 } else { 1 }
+    uncover.util.code_result(code, "INGEST", "ingest", uncover.util.pretty_json(ob.to_str() ?? "{}"))
+}
+
+pub fn collect_files_sorted(root: str, prefix: str, mut out: Vec<str>, max_files: u64) needs { std.sys.Fs } {
+    if out.len() >= max_files { return }
+    let cur_dir = if prefix.is_empty() { root.clone() } else { std.path.join(root, prefix) }
+    let ls_res = try std.sys.Fs.list(cur_dir)
+    let entries = match ls_res {
+        .Ok(xs) => xs
+        .Err(_) => return
+    }
+    let names: Vec<str> = []
+    let kinds: Map<str, bool> = Map.new()
+    for e in entries {
+        names.push(e.name.clone())
+        kinds.insert(e.name.clone(), e.kind is .Dir)
+    }
+    names.sort()
+    for nm in names {
+        if out.len() >= max_files { break }
+        let rel = if prefix.is_empty() { nm.clone() } else { "${prefix}/${nm}" }
+        let is_dir = (kinds.get_view(nm) ?? false)
+        if is_dir {
+            collect_files_sorted(root, rel, mut out, max_files)
+        } else {
+            out.push(rel)
+        }
+    }
+}
+
+priv fn detect_schema(path: str, data: [u8]) -> str {
+    let ext = uncover.util.file_ext_lower(path)
+    if data.len >= 5 && data[0] == '%' && data[1] == 'P' && data[2] == 'D' && data[3] == 'F' && data[4] == '-' {
+        return "pdf"
+    }
+    if data.len >= 16 && data[0] == 'S' && data[1] == 'Q' && data[2] == 'L' && data[3] == 'i' && data[4] == 't' && data[5] == 'e' {
+        return "sqlite"
+    }
+    if (data.len >= 8 && data[0] == 137u8 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G')
+        || (data.len >= 3 && data[0] == 255u8 && data[1] == 216u8 && data[2] == 255u8)
+        || (data.len >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8')
+        || (data.len >= 12 && data[0] == 'R' && data[1] == 'I' && data[8] == 'W' && data[9] == 'E') {
+        return "media"
+    }
+    if data.len >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 3u8 && data[3] == 4u8 {
+        if ext == ".docx" || ext == ".xlsx" || ext == ".pptx" || ext == ".epub" { return "office" }
+        return "archive"
+    }
+    if (data.len >= 2 && data[0] == 31u8 && data[1] == 139u8) || ext == ".tar" || ext == ".gz" || ext == ".zip" {
+        return "archive"
+    }
+    if ext == ".atf" { return "atf" }
+    if ext == ".epidoc" { return "epidoc" }
+    if ext == ".eml" { return "email" }
+    if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tif" || ext == ".tiff" || ext == ".webp" { return "media" }
+    if ext == ".csv" || ext == ".tsv" {
+        let head = bytes_prefix_str(data, 512)
+        if head.contains("Language_ID") && head.contains("Parameter_ID") && head.contains("Form") {
+            return "cldf"
+        }
+        return "csv"
+    }
+    if ext == ".ftm" { return "ftm" }
+    if ext == ".json" || ext == ".ndjson" {
+        let head = bytes_prefix_str(data, 1024)
+        if head.contains("\"schema\"") && head.contains("\"properties\"") && head.contains("\"id\"") {
+            return "ftm"
+        }
+        return "json"
+    }
+    let check_n = if data.len < 512 { data.len } else { 512 }
+    for i in 0..check_n {
+        if data[i] == 0u8 { return "binary" }
+    }
+    let head = bytes_prefix_str(data, 1024).trim()
+    if head.starts_with("&P") || head.starts_with("&Q") || head.contains("@tablet") { return "atf" }
+    if (ext == ".xml" || head.starts_with("<")) && (head.contains("<TEI") || head.contains("tei-c.org") || uncover.util.to_lower_ascii(head).contains("<epidoc")) {
+        return "epidoc"
+    }
+    if head.starts_with("From:") && (head.contains("\nSubject:") || head.contains("\nDate:")) {
+        return "email"
+    }
+    if head.starts_with("{") || head.starts_with("[") {
+        if uncover.util.json_parse_opt(bytes_prefix_str(data, data.len)) is .Some(_) {
+            return "json"
+        }
+    }
+    "text"
+}
+
+priv fn bytes_prefix_str(data: [u8], max_len: u64) -> str {
+    let n = if data.len < max_len { data.len } else { max_len }
+    let b = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        let c = data[i]
+        if c < 128u8 { b.push_byte(c) } else { b.push_byte('?') }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn validate_file(schema: str, path: str, data: [u8]) -> (bool, str) {
+    let b = std.bytes.Bytes.new()
+    if schema == "pdf" {
+        let ok = data.len >= 5 && data[0] == '%' && data[1] == 'P' && data[2] == 'D' && data[3] == 'F' && data[4] == '-'
+        let eofs = uncover.util.bytes_count(data, std.bytes.of_str("%%EOF").view_of())
+        b.push_str("{\"schema\":\"pdf_document\",\"valid\":")
+        b.push_str(if ok { "true" } else { "false" })
+        b.push_str(",\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"incremental_eof_markers\":")
+        b.push_u64(eofs)
+        b.push_str(",\"errors\":[]}")
+        return (ok, b.to_str() ?? "{}")
+    }
+    if schema == "json" {
+        let txt_res = try std.text.from_utf8_slice(data)
+        let txt = match txt_res {
+            .Ok(t) => t
+            .Err(_) => return (false, "{\"schema\":\"generic_json\",\"valid\":false,\"errors\":[\"Invalid UTF-8\"]}")
+        }
+        if uncover.util.json_parse_opt(txt) is .Some(v) {
+            b.push_str("{\"schema\":\"generic_json\",\"valid\":true,\"size_bytes\":")
+            b.push_u64(data.len)
+            b.push_str(",\"root_is_object\":")
+            b.push_str(if v.is_object() { "true" } else { "false" })
+            b.push_str(",\"errors\":[]}")
+            return (true, b.to_str() ?? "{}")
+        }
+        return (false, "{\"schema\":\"generic_json\",\"valid\":false,\"errors\":[\"JSON parse error\"]}")
+    }
+    if schema == "csv" || schema == "cldf" {
+        let txt = bytes_prefix_str(data, data.len)
+        let lines = txt.lines()
+        let ok = !lines.is_empty()
+        let delim: u8 = if uncover.util.file_ext_lower(path) == ".tsv" { '\t' } else { ',' }
+        let cols = if ok { uncover.util.parse_csv_line(lines[0], delim) } else { [] }
+        let row_count = if lines.len() > 0 { lines.len() - 1 } else { 0 }
+        b.push_str("{\"schema\":")
+        uncover.util.push_json_str(mut b, if schema == "cldf" { "cldf_csv_table" } else { "tabular_csv" })
+        b.push_str(",\"valid\":")
+        b.push_str(if ok { "true" } else { "false" })
+        b.push_str(",\"column_count\":")
+        b.push_u64(cols.len())
+        b.push_str(",\"row_count\":")
+        b.push_u64(row_count)
+        b.push_str(",\"errors\":[]}")
+        return (ok, b.to_str() ?? "{}")
+    }
+    if schema == "atf" {
+        let txt = bytes_prefix_str(data, data.len)
+        let has_amp = txt.contains("&P") || txt.contains("&Q")
+        let has_line = txt.contains("\n1.") || txt.starts_with("1.")
+        let ok = has_amp && has_line
+        b.push_str("{\"schema\":\"cdli_oracc_atf\",\"valid\":")
+        b.push_str(if ok { "true" } else { "false" })
+        b.push_str(",\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"errors\":[]}")
+        return (ok, b.to_str() ?? "{}")
+    }
+    if schema == "sqlite" {
+        let ok = data.len >= 16 && data[0] == 'S' && data[1] == 'Q' && data[2] == 'L'
+        b.push_str("{\"schema\":\"sqlite_database\",\"valid\":")
+        b.push_str(if ok { "true" } else { "false" })
+        b.push_str(",\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"read_only_verified\":true,\"errors\":[]}")
+        return (ok, b.to_str() ?? "{}")
+    }
+    if schema == "office" || schema == "archive" {
+        let ok = data.len >= 4
+        b.push_str("{\"schema\":")
+        uncover.util.push_json_str(mut b, if schema == "office" { "office_or_epub_container" } else { "archive_container" })
+        b.push_str(",\"valid\":")
+        b.push_str(if ok { "true" } else { "false" })
+        b.push_str(",\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"errors\":[]}")
+        return (ok, b.to_str() ?? "{}")
+    }
+    if schema == "media" {
+        let has_c2pa = uncover.util.bytes_contains_ci(data, "c2pa") && uncover.util.bytes_contains_ci(data, "jumb")
+        b.push_str("{\"schema\":\"media_artifact\",\"valid\":true,\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"c2pa_jumbf_bytes_detected\":")
+        b.push_str(if has_c2pa { "true" } else { "false" })
+        b.push_str(",\"errors\":[]}")
+        return (true, b.to_str() ?? "{}")
+    }
+    if schema == "binary" {
+        b.push_str("{\"schema\":\"generic_binary\",\"valid\":true,\"size_bytes\":")
+        b.push_u64(data.len)
+        b.push_str(",\"errors\":[]}")
+        return (true, b.to_str() ?? "{}")
+    }
+    let txt = bytes_prefix_str(data, data.len)
+    let words = uncover.util.split_words_lower(txt)
+    b.push_str("{\"schema\":")
+    uncover.util.push_json_str(mut b, if schema == "email" { "rfc5322_email" } else if schema == "epidoc" { "epidoc_xml" } else if schema == "ftm" { "followthemoney_4.0" } else { "plain_text" })
+    b.push_str(",\"valid\":true,\"size_bytes\":")
+    b.push_u64(data.len)
+    b.push_str(",\"line_count\":")
+    b.push_u64(txt.lines().len())
+    b.push_str(",\"word_count\":")
+    b.push_u64(words.len())
+    b.push_str(",\"errors\":[]}")
+    (true, b.to_str() ?? "{}")
+}

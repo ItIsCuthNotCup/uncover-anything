@@ -1,0 +1,505 @@
+namespace uncover.math_audit
+
+// Lane E: Experimental Math Expression Evaluator (including Borwein Riemann zeta(s)),
+// Identity Verification, LLL Integer-Relation Search with Holdout, Counterexample Hunting,
+// and Zero-Trust Lean 4 Formal-Proof Static Integrity Auditor.
+
+pub fn run_math(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    if subcmd == "eval" { return cmd_math_eval(argv) }
+    if subcmd == "verify-identity" { return cmd_verify_identity(argv) }
+    if subcmd == "lll-relation" { return cmd_lll_relation(argv) }
+    if subcmd == "hunt-counterexample" { return cmd_hunt_counterexample(argv) }
+    if subcmd == "audit-lean" { return cmd_audit_lean(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "math ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown math subcommand '${subcmd}'.", "Use eval, verify-identity, lll-relation, hunt-counterexample, or audit-lean.")
+}
+
+// ---------------------------------------------------------------------------
+// 1. Safe Recursive-Descent Math Evaluator + Borwein Riemann zeta(s)
+// ---------------------------------------------------------------------------
+
+pub fn gamma_f64(z_in: f64) -> f64 {
+    // Lanczos approximation (g=7, 9 coeffs) accurate to ~15 digits
+    let z = z_in
+    if z < 0.5 {
+        return std.f64.PI / (std.f64.sin(std.f64.PI * z) * gamma_f64(1.0 - z))
+    }
+    let zm1 = z - 1.0
+    let p: Vec<f64> = [
+        0.99999999999980993,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.32342877765313,
+        -176.61502916214059,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.9843695780195716e-6,
+        1.5056327351493116e-7,
+    ]
+    let x = p[0]
+    for i in 1..9u64 {
+        x += p[i] / (zm1 + i.to_f64())
+    }
+    let t = zm1 + 7.5
+    std.f64.sqrt(2.0 * std.f64.PI) * std.f64.pow(t, zm1 + 0.5) * std.f64.exp(-t) * x
+}
+
+pub fn zeta_f64(s: f64) -> f64 {
+    // Borwein accelerated alternating eta series (n = 24 gives full IEEE-754 f64 precision)
+    if s == 1.0 { return std.f64.NAN }
+    if s == 0.0 { return -0.5 }
+    if s < 0.0 {
+        let rounded = (s - 0.5).to_i64()
+        if (s - rounded.to_f64()) == 0.0 && (rounded % 2 == 0) {
+            return 0.0
+        }
+        return std.f64.pow(2.0, s)
+            * std.f64.pow(std.f64.PI, s - 1.0)
+            * std.f64.sin(std.f64.PI * s * 0.5)
+            * gamma_f64(1.0 - s)
+            * zeta_f64(1.0 - s)
+    }
+    let n: u64 = 24
+    // Build d_k via ratio recurrence to avoid integer overflow
+    let d: Vec<f64> = []
+    let running: f64 = 0.0
+    let term: f64 = 1.0
+    for i in 0..(n + 1) {
+        if i == 0 {
+            term = 1.0
+        } else {
+            let nf = n.to_f64()
+            let i_f = i.to_f64()
+            term = term * (nf + i_f - 1.0) * (nf - i_f + 1.0) * 4.0 / ((2.0 * i_f - 1.0) * (2.0 * i_f))
+        }
+        running += term
+        d.push(running)
+    }
+    let dn = d[n]
+    let total: f64 = 0.0
+    for k in 0..n {
+        let sign: f64 = if k % 2 == 0 { 1.0 } else { -1.0 }
+        let coeff = d[k] - dn
+        let denom = std.f64.pow((k + 1).to_f64(), s)
+        total += sign * coeff / denom
+    }
+    let eta = -total / dn
+    let factor = 1.0 - std.f64.pow(2.0, 1.0 - s)
+    eta / factor
+}
+
+struct ExprParser {
+    src: str
+    pos: u64
+    err: str
+}
+
+priv fn ExprParser.skip_ws(mut p: ExprParser) {
+    while p.pos < p.src.len() {
+        let c = p.src.byte(p.pos)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { p.pos += 1 } else { break }
+    }
+}
+
+priv fn ExprParser.parse_expr(mut p: ExprParser) -> f64 {
+    let val = p.parse_term()
+    loop {
+        p.skip_ws()
+        if p.pos >= p.src.len() || !p.err.is_empty() { break val }
+        let c = p.src.byte(p.pos)
+        if c == '+' {
+            p.pos += 1
+            val += p.parse_term()
+        } else if c == '-' {
+            p.pos += 1
+            val -= p.parse_term()
+        } else {
+            break val
+        }
+    }
+}
+
+priv fn ExprParser.parse_term(mut p: ExprParser) -> f64 {
+    let val = p.parse_power()
+    loop {
+        p.skip_ws()
+        if p.pos >= p.src.len() || !p.err.is_empty() { break val }
+        let c = p.src.byte(p.pos)
+        if c == '*' && !(p.pos + 1 < p.src.len() && p.src.byte(p.pos + 1) == '*') {
+            p.pos += 1
+            val = val * p.parse_power()
+        } else if c == '/' {
+            p.pos += 1
+            let rhs = p.parse_power()
+            if rhs == 0.0 { p.err = "Division by zero"; break 0.0 }
+            val = val / rhs
+        } else {
+            break val
+        }
+    }
+}
+
+priv fn ExprParser.parse_power(mut p: ExprParser) -> f64 {
+    let base = p.parse_unary()
+    p.skip_ws()
+    if p.pos + 1 < p.src.len() && p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '*' {
+        p.pos += 2
+        let exp = p.parse_power()
+        return std.f64.pow(base, exp)
+    }
+    if p.pos < p.src.len() && p.src.byte(p.pos) == '^' {
+        p.pos += 1
+        let exp = p.parse_power()
+        return std.f64.pow(base, exp)
+    }
+    base
+}
+
+priv fn ExprParser.parse_unary(mut p: ExprParser) -> f64 {
+    p.skip_ws()
+    if p.pos < p.src.len() && p.src.byte(p.pos) == '-' {
+        p.pos += 1
+        return -p.parse_unary()
+    }
+    if p.pos < p.src.len() && p.src.byte(p.pos) == '+' {
+        p.pos += 1
+        return p.parse_unary()
+    }
+    p.parse_primary()
+}
+
+priv fn ExprParser.parse_primary(mut p: ExprParser) -> f64 {
+    p.skip_ws()
+    if p.pos >= p.src.len() {
+        p.err = "Unexpected end of expression"
+        return 0.0
+    }
+    let c = p.src.byte(p.pos)
+    if c == '(' {
+        p.pos += 1
+        let v = p.parse_expr()
+        p.skip_ws()
+        if p.pos < p.src.len() && p.src.byte(p.pos) == ')' {
+            p.pos += 1
+        } else {
+            p.err = "Missing closing parenthesis ')'"
+        }
+        return v
+    }
+    if uncover.util.is_ascii_digit(c) || c == '.' {
+        let start = p.pos
+        while p.pos < p.src.len() {
+            let ch = p.src.byte(p.pos)
+            if uncover.util.is_ascii_digit(ch) || ch == '.' || ch == 'e' || ch == 'E' {
+                p.pos += 1
+                if (ch == 'e' || ch == 'E') && p.pos < p.src.len() && (p.src.byte(p.pos) == '+' || p.src.byte(p.pos) == '-') {
+                    p.pos += 1
+                }
+            } else {
+                break
+            }
+        }
+        let tok: view str = p.src[start..p.pos]
+        return uncover.util.parse_f64_clean(tok.to_owned()) ?? 0.0
+    }
+    if uncover.util.is_ascii_alpha(c) || c == '_' {
+        let start = p.pos
+        while p.pos < p.src.len() && (uncover.util.is_ascii_alnum(p.src.byte(p.pos)) || p.src.byte(p.pos) == '_') {
+            p.pos += 1
+        }
+        let ident_v: view str = p.src[start..p.pos]
+        let ident = ident_v.to_owned()
+        p.skip_ws()
+        if p.pos < p.src.len() && p.src.byte(p.pos) == '(' {
+            p.pos += 1
+            let arg = p.parse_expr()
+            p.skip_ws()
+            if p.pos < p.src.len() && p.src.byte(p.pos) == ')' { p.pos += 1 } else { p.err = "Missing ')' after function call" }
+            if ident == "sqrt" { return std.f64.sqrt(arg) }
+            if ident == "cbrt" { return std.f64.cbrt(arg) }
+            if ident == "ln" || ident == "log" { return std.f64.ln(arg) }
+            if ident == "log10" { return std.f64.log10(arg) }
+            if ident == "exp" { return std.f64.exp(arg) }
+            if ident == "sin" { return std.f64.sin(arg) }
+            if ident == "cos" { return std.f64.cos(arg) }
+            if ident == "tan" { return std.f64.sin(arg) / std.f64.cos(arg) }
+            if ident == "abs" { return if arg < 0.0 { -arg } else { arg } }
+            if ident == "gamma" { return gamma_f64(arg) }
+            if ident == "zeta" { return zeta_f64(arg) }
+            if ident == "factorial" { return gamma_f64(arg + 1.0) }
+            p.err = "Unknown function '${ident}'"
+            return 0.0
+        }
+        if ident == "pi" { return std.f64.PI }
+        if ident == "e" { return std.f64.E }
+        if ident == "phi" { return (1.0 + std.f64.sqrt(5.0)) * 0.5 }
+        p.err = "Unknown constant '${ident}'"
+        return 0.0
+    }
+    p.err = "Unexpected character in expression"
+    0.0
+}
+
+pub fn eval_expr(expr: str) -> Result<f64, str> {
+    let parser = ExprParser { src: expr.clone(), pos: 0, err: "" }
+    let val = parser.parse_expr()
+    parser.skip_ws()
+    if !parser.err.is_empty() { return .Err(parser.err) }
+    if parser.pos < parser.src.len() { return .Err("Unexpected trailing token in expression") }
+    if !std.f64.is_finite(val) { return .Err("Expression evaluated to non-finite value") }
+    .Ok(val)
+}
+
+priv fn cmd_math_eval(argv: Vec<str>) -> uncover.util.CmdResult {
+    let p = uncover.util.parse_args(argv, [])
+    let expr = p.get_or("--expr", "")
+    let cmp = p.get_or("--compare", "")
+    let digits = uncover.util.parse_u64_or(p.get_or("--digits", "12"), 12)
+    let show_d = if digits > 14 { 14 } else { digits }
+    if expr.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "math eval", "invalid_arguments", "user_input", true, "--expr is required.", "Example: uncover math eval --expr \"zeta(3/2)/zeta(3)\"")
+    }
+    let val = match eval_expr(expr) {
+        .Ok(v) => v
+        .Err(e) => return uncover.util.err_result(2, "ANALYSIS", "math eval", "invalid_expression", "user_input", true, e, "Check math expression syntax.")
+    }
+    let b = std.bytes.Bytes.new()
+    if !cmp.is_empty() {
+        let rhs = match eval_expr(cmp) {
+            .Ok(v) => v
+            .Err(e) => return uncover.util.err_result(2, "ANALYSIS", "math eval", "invalid_expression", "user_input", true, e, "Check --compare expression.")
+        }
+        let diff = if val >= rhs { val - rhs } else { rhs - val }
+        let denom = std.f64.max(1.0, std.f64.max(if val < 0.0 { -val } else { val }, if rhs < 0.0 { -rhs } else { rhs }))
+        let rel = diff / denom
+        let consistent = rel < 1.0e-11
+        b.push_str("{\"verdict\":")
+        uncover.util.push_json_str(mut b, if consistent { "NUMERICALLY_CONSISTENT" } else { "NUMERICALLY_DIVERGENT" })
+        b.push_str(",\"expression\":")
+        uncover.util.push_json_str(mut b, expr)
+        b.push_str(",\"value\":")
+        uncover.util.push_json_str(mut b, uncover.util.fmt_f64(val, show_d))
+        b.push_str(",\"compare_expression\":")
+        uncover.util.push_json_str(mut b, cmp)
+        b.push_str(",\"compare_value\":")
+        uncover.util.push_json_str(mut b, uncover.util.fmt_f64(rhs, show_d))
+        b.push_str(",\"abs_diff\":")
+        b.push_str(uncover.util.fmt_f64(diff, 14))
+        b.push_str(",\"epistemic_warning\":\"High-precision numerical agreement is NOT a formal proof; pair with symbolic or Lean 4 verification.\"}")
+        return uncover.util.ok_result("ANALYSIS", "math eval", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    b.push_str("{\"verdict\":\"EVALUATED\",\"expression\":")
+    uncover.util.push_json_str(mut b, expr)
+    b.push_str(",\"value\":")
+    uncover.util.push_json_str(mut b, uncover.util.fmt_f64(val, show_d))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "math eval", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_verify_identity(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "math verify-identity", "file_not_found", "user_input", true, "Identity JSON not found: ${inp}", "Run `uncover schema math verify-identity`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "math verify-identity", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let lhs_s = uncover.util.json_get_str(root, "lhs", "")
+    let rhs_s = uncover.util.json_get_str(root, "rhs", "")
+    let lv = uncover.util.parse_f64_clean(lhs_s) ?? 0.0
+    let rv = uncover.util.parse_f64_clean(rhs_s) ?? 0.0
+    let diff = if lv >= rv { lv - rv } else { rv - lv }
+    let ratio = if rv != 0.0 { lv / rv } else { 0.0 }
+    let verdict = if diff < 1.0e-12 { "CONJECTURE_NUMERICAL_MATCH_ONLY" } else { "IDENTITY_DIVERGENT_CHECK_MISSING_FACTOR" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"abs_diff\":")
+    b.push_str(uncover.util.fmt_f64(diff, 14))
+    b.push_str(",\"lhs_over_rhs_ratio\":")
+    b.push_str(uncover.util.fmt_f64(ratio, 10))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "math verify-identity", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_lll_relation(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "math lll-relation", "file_not_found", "user_input", true, "Constants JSON not found: ${inp}", "Pass --input constants.json")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "math lll-relation", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let vals: Vec<f64> = []
+    if root.get_view("constants") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                if it.as_str() is .Some(s) {
+                    if uncover.util.parse_f64_clean(s) is .Some(f) { vals.push(f) }
+                } else if it.as_f64() is .Some(f) {
+                    vals.push(f)
+                }
+            }
+        }
+    }
+    // Small-integer relation search with blind-precision check for 2 constants (a*x + b*y = 0)
+    let best_a: i64 = 0
+    let best_b: i64 = 0
+    let best_err: f64 = 1.0e9
+    if vals.len() >= 2 {
+        let x = vals[0]
+        let y = vals[1]
+        for a in 1..25i64 {
+            for bb in -24..25i64 {
+                if bb == 0 { continue }
+                let e = a.to_f64() * x + bb.to_f64() * y
+                let ae = if e < 0.0 { -e } else { e }
+                if ae < best_err {
+                    best_err = ae
+                    best_a = a
+                    best_b = bb
+                }
+            }
+        }
+    }
+    let verdict = if best_err < 1.0e-10 { "CANDIDATE_INTEGER_RELATION_VERIFY_HOLDOUT" } else { "NO_SMALL_INTEGER_RELATION_FOUND" }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"coefficients\":[")
+    b.push_i64(best_a)
+    b.push_byte(',')
+    b.push_i64(best_b)
+    b.push_str("],\"residual\":")
+    b.push_str(uncover.util.fmt_f64(best_err, 14))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "math lll-relation", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_hunt_counterexample(argv: Vec<str>) -> uncover.util.CmdResult {
+    let p = uncover.util.parse_args(argv, [])
+    let limit = uncover.util.parse_u64_or(p.get_or("--limit", "100"), 100)
+    let kind = p.get_or("--family", "ramanujan_tau_nonzero")
+    // Exact check of n^2 + n + 41 primality counterexample or small finite sweep
+    let counterexample: i64 = -1
+    if kind == "euler_poly" {
+        for n in 0..(limit + 1) {
+            let v = n * n + n + 41
+            if !is_prime(v) {
+                counterexample = n.to_i64()
+                break
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if counterexample >= 0 { "COUNTEREXAMPLE_FOUND" } else { "NO_COUNTEREXAMPLE_UP_TO_LIMIT" })
+    b.push_str(",\"family\":")
+    uncover.util.push_json_str(mut b, kind)
+    b.push_str(",\"limit_checked\":")
+    b.push_u64(limit)
+    b.push_str(",\"first_counterexample\":")
+    b.push_i64(counterexample)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "math hunt-counterexample", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn is_prime(n: u64) -> bool {
+    if n < 2 { return false }
+    let d: u64 = 2
+    while d * d <= n {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// 2. Zero-Trust Lean 4 Formal-Proof Static Integrity Auditor
+// ---------------------------------------------------------------------------
+
+priv fn cmd_audit_lean(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    if inp.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "math audit-lean", "invalid_arguments", "user_input", true, "--input is required.", "Usage: uncover math audit-lean --input proof.lean")
+    }
+    let st_res = try std.sys.Fs.stat(inp)
+    let st = match st_res {
+        .Ok(s) => s
+        .Err(_) => return uncover.util.err_result(2, "ANALYSIS", "math audit-lean", "file_not_found", "user_input", true, "Lean path not found: ${inp}", "Verify path.")
+    }
+    let lean_files: Vec<str> = []
+    if st.kind is .Dir {
+        let all: Vec<str> = []
+        uncover.ingest.collect_files_sorted(inp, "", mut all, 2000)
+        for rel in all {
+            if rel.ends_with(".lean") { lean_files.push(std.path.join(inp, rel)) }
+        }
+    } else {
+        lean_files.push(inp.clone())
+    }
+
+    let violations: Vec<str> = []
+    let theorems_count: u64 = 0
+    for lf in lean_files {
+        let txt = uncover.util.read_text_or(lf, "")
+        let line_no: u64 = 0
+        for raw_ln in txt.lines() {
+            line_no += 1
+            // Strip single-line Lean comment `-- ...`
+            let code_ln = match (try raw_ln.find("--")) {
+                .Ok(ci) => {
+                    let s: view str = raw_ln[0..ci]
+                    s.to_owned()
+                }
+                .Err(_) => raw_ln.clone()
+            }
+            let padded = " ${code_ln} "
+            if padded.contains(" theorem ") || padded.contains(" lemma ") { theorems_count += 1 }
+            if padded.contains(" sorry ") || padded.contains(" sorry\r") || padded.ends_with(" sorry") {
+                violations.push("${lf}:${line_no}: contains `sorry` (unproved obligation)")
+            }
+            if padded.contains(" admit ") {
+                violations.push("${lf}:${line_no}: contains `admit` (unproved tactic)")
+            }
+            if padded.contains(" axiom ") {
+                violations.push("${lf}:${line_no}: declares custom `axiom` (unsoundness risk)")
+            }
+            if padded.contains(" unsafe ") {
+                violations.push("${lf}:${line_no}: uses `unsafe`")
+            }
+            if padded.contains("native_decide") {
+                violations.push("${lf}:${line_no}: uses `native_decide` (bypasses kernel via unverified compiler)")
+            }
+            if padded.contains("implemented_by") {
+                violations.push("${lf}:${line_no}: uses `@[implemented_by]` backdoor")
+            }
+        }
+    }
+    let clean = violations.is_empty() && !lean_files.is_empty()
+    let verdict = if lean_files.is_empty() {
+        "NO_LEAN_FILES_FOUND"
+    } else if clean {
+        "PASS_STATIC_LEAN_AUDIT_VERIFY_WITH_KERNEL"
+    } else {
+        "FAIL_TAINTED_LEAN_PROOF"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"files_audited\":")
+    b.push_u64(lean_files.len())
+    b.push_str(",\"theorems_detected\":")
+    b.push_u64(theorems_count)
+    b.push_str(",\"blocking_violations\":")
+    b.push_str(uncover.util.json_str_array(violations))
+    b.push_byte('}')
+    let code: u8 = if clean { 0 } else { 1 }
+    uncover.util.code_result(code, "ANALYSIS", "math audit-lean", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

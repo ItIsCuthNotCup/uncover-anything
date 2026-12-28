@@ -1,0 +1,285 @@
+namespace uncover.schemas
+
+pub struct SchemaEntry {
+    pub key: str
+    pub command: str
+    pub description: str
+    pub required_flags: str
+    pub input_schema: str
+    pub minimal_example: str
+    pub common_mistake: str
+}
+
+pub fn all_schemas() -> Vec<SchemaEntry> {
+    let s: Vec<SchemaEntry> = []
+    s.push(SchemaEntry {
+        key: "inspect",
+        command: "uncover inspect --input <file_or_dir> [--extract-text [out.txt]] [--max-items 50]",
+        description: "Zero-dependency forensic artifact inspector for PDF, DOCX/XLSX/PPTX/EPUB, ZIP, SQLite, EML, HTML/HAR, images, binaries & directories.",
+        required_flags: "--input",
+        input_schema: "Any local file or directory.",
+        minimal_example: "uncover inspect --input ./evidence.pdf --extract-text --case ./case --summary",
+        common_mistake: "Run `uncover ingest` alongside `uncover inspect` to preserve SHA-256 chain of custody.",
+    })
+    s.push(SchemaEntry {
+        key: "ingest",
+        command: "uncover ingest --input <file_or_dir> [--schema auto] [--artifact-id ID] [--physical-collection-id COLL]",
+        description: "Stage 1 universal SHA-256 custody & W3C PROV-O onboarding for files and directories.",
+        required_flags: "--input",
+        input_schema: "Any file or directory; auto-detects magic bytes before specialist epigraphy schemas.",
+        minimal_example: "uncover ingest --input ./raw/doc.pdf --artifact-id DOC_01 --physical-collection-id COLL_01 --case ./case --summary",
+        common_mistake: "Keep duplicate mirrors of one physical archive under the same physical_collection_id.",
+    })
+    s.push(SchemaEntry {
+        key: "gate cipher",
+        command: "uncover gate cipher --input <file> | --text <str> --cipher-model <homophonic|monoalphabetic|transposition|polyalphabetic|otp> [--alphabet-size 26]",
+        description: "Stage 2 Shannon unicity, Friedman IC, OTP chi-square, and offline 165k-word M14 multi-solution gate.",
+        required_flags: "--input or --text",
+        input_schema: "Plain ciphertext string or file.",
+        minimal_example: "uncover gate cipher --input examples/cipher_unicity/z13_sample.txt --cipher-model homophonic --alphabet-size 26",
+        common_mistake: "STOP immediately on STOP_BELOW_UNICITY; do not invent cribs on short strings.",
+    })
+    s.push(SchemaEntry {
+        key: "gate script",
+        command: "uncover gate script --input <corpus.txt> [--gelb-type III] [--draws 500] [--seed 42]",
+        description: "Stage 2 unknown-script scorecard: exact deduplication, permutation-null conditional entropy (M06), Zipf slope, Cramer's V positional rigidity (M07).",
+        required_flags: "--input",
+        input_schema: "Line-delimited tokenized inscription corpus.",
+        minimal_example: "uncover gate script --input corpus.txt --gelb-type III --draws 500 --seed 42",
+        common_mistake: "Preserve line breaks and deduplicate repeated inscriptions before computing entropy.",
+    })
+    s.push(SchemaEntry {
+        key: "gate cross-modal",
+        command: "uncover gate cross-modal --input <pairs.json>",
+        description: "Cross-modal Mutual Information (M08) with seeded permutation null.",
+        required_flags: "--input",
+        input_schema: "{\"pairs\":[{\"x\":\"botanical\",\"y\":\"prefix_qo\"}]}",
+        minimal_example: "{\"pairs\":[{\"x\":\"botanical\",\"y\":\"prefix_qo\"},{\"x\":\"astral\",\"y\":\"prefix_ot\"}]}",
+        common_mistake: "Provide at least 20 paired observations using x and y string keys.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher audit-ledger",
+        command: "uncover decipher audit-ledger --input <ledger.json> --system <khipu_physical|decimal_table|sexagesimal>",
+        description: "Exact integer bookkeeping & Inca Khipu top-cord/pendant sum auditor (M04).",
+        required_flags: "--input, --system",
+        input_schema: "{\"cords\":[{\"cord_id\":\"T1\",\"cord_ordinal\":0,\"role\":\"top\",\"value\":35}]}",
+        minimal_example: "{\"cords\":[{\"cord_id\":\"T1\",\"cord_ordinal\":0,\"role\":\"top\",\"value\":35},{\"cord_id\":\"P1\",\"cord_ordinal\":1,\"role\":\"pendant\",\"value\":15},{\"cord_id\":\"P2\",\"cord_ordinal\":2,\"role\":\"pendant\",\"value\":20}]}",
+        common_mistake: "Always sort khipu cords by integer cord_ordinal, never alphabetical cord_id.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher verify-calendar",
+        command: "uncover decipher verify-calendar --long-count <b.k.t.w.k> [--gmt 584283] [--cycles 260,365,584]",
+        description: "Pure-integer Maya Long Count / astronomical cycle verifier (M05).",
+        required_flags: "--long-count",
+        input_schema: "Five dot-separated integers e.g. 9.15.10.0.0",
+        minimal_example: "uncover decipher verify-calendar --long-count 9.15.10.0.0 --gmt 584283 --cycles 260,365,584",
+        common_mistake: "Use exact integer arithmetic only; never use floating-point Julian day approximations.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher calibrated-solve",
+        command: "uncover decipher calibrated-solve --input <cipher.txt> [--restarts 20] [--steps 1500] [--seed 42]",
+        description: "Native Blood compiled simulated-annealing / hill-climbing monoalphabetic solver with positive & shuffled null controls (M10).",
+        required_flags: "--input or --text",
+        input_schema: "Ciphertext string or file above unicity threshold.",
+        minimal_example: "uncover decipher calibrated-solve --input cipher.txt --restarts 20 --steps 2000 --seed 42",
+        common_mistake: "Run `uncover gate cipher` first; never invoke a solver on a STOP_BELOW_UNICITY target.",
+    })
+    s.push(SchemaEntry {
+        key: "graph link",
+        command: "uncover graph link --input <records.csv> --id-col <col> --fields <col:kind,...> [--threshold 0.80]",
+        description: "Probabilistic Fellegi-Sunter record linkage with Soundex blocking & Damerau-Levenshtein distance.",
+        required_flags: "--input, --id-col",
+        input_schema: "UTF-8 CSV with unique ID column and comparable name/date/text columns.",
+        minimal_example: "uncover graph link --input records.csv --id-col id --fields full_name:name,city:text --threshold 0.75",
+        common_mistake: "Include deterministic ID/date fields alongside fuzzy names to prevent false merges.",
+    })
+    s.push(SchemaEntry {
+        key: "graph ingest",
+        command: "uncover graph ingest --db <vault.jsonl> --input <events.json> [--auto-supersede]",
+        description: "Append bi-temporal edges (valid_from/valid_to + ingested_at + event_status) to a case graph store.",
+        required_flags: "--db, --input",
+        input_schema: "{\"edges\":[{\"source\":\"A\",\"target\":\"B\",\"relation\":\"met\",\"valid_from\":\"2020-01-01\",\"event_status\":\"completed\",\"source_id\":\"EVID-001\"}]}",
+        minimal_example: "{\"edges\":[{\"source\":\"A\",\"target\":\"B\",\"relation\":\"contract\",\"valid_from\":\"2021-01-01\",\"event_status\":\"completed\",\"source_id\":\"EVID-001\"}]}",
+        common_mistake: "Mark announcements as event_status='planned' until confirmed by completion evidence.",
+    })
+    s.push(SchemaEntry {
+        key: "forensics collate",
+        command: "uncover forensics collate --left <fileA> --right <fileB> [--controls c1,c2] [--ngram 3] [--min-span 4]",
+        description: "Deterministic word n-gram overlap, longest verbatim matching spans, and lift vs negative controls.",
+        required_flags: "--left, --right",
+        input_schema: "Plain text files.",
+        minimal_example: "uncover forensics collate --left draft.txt --right published.txt --controls ctrl.txt",
+        common_mistake: "Textual overlap never proves copying direction (A->B vs B->A vs common source C).",
+    })
+    s.push(SchemaEntry {
+        key: "forensics csv-profile",
+        command: "uncover forensics csv-profile --input <data.csv> [--delimiter auto]",
+        description: "Tabular forensic profiler: column types, nulls, duplicate rows, IQR outliers, rounding share, Benford screen.",
+        required_flags: "--input",
+        input_schema: "UTF-8 CSV or TSV with header row.",
+        minimal_example: "uncover forensics csv-profile --input ledger.csv --case ./case --summary",
+        common_mistake: "Check benford_eligible_columns before running `uncover forensics benford`.",
+    })
+    s.push(SchemaEntry {
+        key: "forensics benford",
+        command: "uncover forensics benford --input <data.csv> --column <col>",
+        description: "Benford First-Digit Chi-Square & MAD audit with N>=50 & 1.5-dex applicability firewall.",
+        required_flags: "--input, --column",
+        input_schema: "CSV with positive numeric column spanning >=1.5 orders of magnitude and N>=50.",
+        minimal_example: "uncover forensics benford --input invoices.csv --column amount",
+        common_mistake: "Benford anomalies are triage signals, never standalone proof of fraud.",
+    })
+    s.push(SchemaEntry {
+        key: "forensics rossmo-cgt",
+        command: "uncover forensics rossmo-cgt --input <incidents.json>",
+        description: "Rossmo Criminal Geographic Targeting (CGT) search-prioritization grid.",
+        required_flags: "--input",
+        input_schema: "{\"incidents\":[{\"id\":\"I1\",\"lat\":37.77,\"lon\":-122.41}]}",
+        minimal_example: "{\"incidents\":[{\"id\":\"I1\",\"lat\":37.77,\"lon\":-122.41},{\"id\":\"I2\",\"lat\":37.78,\"lon\":-122.40}]}",
+        common_mistake: "CGT prioritizes search areas; never use it to name living suspects (Zero Vigilante Naming).",
+    })
+    s.push(SchemaEntry {
+        key: "science fade-screen",
+        command: "uncover science fade-screen --input <observations.json>",
+        description: "Multi-epoch fade/transient screen rejecting sentinels, EARTH-CALIB, and chip gaps.",
+        required_flags: "--input",
+        input_schema: "{\"target\":\"SRC_1\",\"observations\":[{\"epoch\":\"2010\",\"flux\":100.0,\"flux_err\":3.0,\"flag\":\"OK\"}]}",
+        minimal_example: "{\"target\":\"CAND_01\",\"observations\":[{\"epoch\":\"2010-01-01\",\"flux\":100.0,\"flux_err\":3.0,\"flag\":\"OK\"},{\"epoch\":\"2020-01-01\",\"flux\":10.0,\"flux_err\":2.0,\"flag\":\"OK\"}]}",
+        common_mistake: "Use top-level key `observations` and follow up with `science control-positions` (>=30 controls).",
+    })
+    s.push(SchemaEntry {
+        key: "math eval",
+        command: "uncover math eval --expr \"<expr>\" [--compare \"<rhs>\"] [--digits 15]",
+        description: "Safe AST math evaluator supporting pi, e, phi, sqrt, cbrt, ln, log10, exp, sin, cos, tan, gamma, and Borwein Riemann zeta(s).",
+        required_flags: "--expr",
+        input_schema: "Mathematical expression string.",
+        minimal_example: "uncover math eval --expr \"zeta(3/2)/zeta(3)\"",
+        common_mistake: "Numerical agreement is never a formal proof; pair with symbolic or Lean 4 verification.",
+    })
+    s.push(SchemaEntry {
+        key: "math audit-lean",
+        command: "uncover math audit-lean --input <file_or_dir.lean>",
+        description: "Static Lean 4 formal-proof integrity audit catching sorry, admit, custom axiom, unsafe, implemented_by, native_decide.",
+        required_flags: "--input",
+        input_schema: "Lean 4 source file or directory.",
+        minimal_example: "uncover math audit-lean --input examples/lean_audit/tainted_sorry_axiom.lean",
+        common_mistake: "Check theorem statements for vacuous definitions in addition to zero-axiom checks.",
+    })
+    s.push(SchemaEntry {
+        key: "integrity full-audit",
+        command: "uncover integrity full-audit --input <publication_manifest.json> [--report <draft.md>]",
+        description: "Full 5-part historical integrity audit: source lineage, 11-field claims, 6-dim originality, archive checks, 9-question adversarial review.",
+        required_flags: "--input",
+        input_schema: "Manifest generated by `uncover scaffold-audit <case_dir>`.",
+        minimal_example: "uncover integrity full-audit --input examples/ramanujan_audit/publication_manifest.json --report examples/ramanujan_audit/report_excerpt.md",
+        common_mistake: "Keep declared_novelty_classification as NOVELTY_UNVERIFIED whenever material gaps remain.",
+    })
+    s.push(SchemaEntry {
+        key: "adjudicate ach",
+        command: "uncover adjudicate ach --input <ach_case.json>",
+        description: "Orthogonal ODNI ICD 203 Heuer ACH matrix with mandatory null & deception hypotheses and root-source collapsing.",
+        required_flags: "--input",
+        input_schema: "{\"case_title\":\"...\",\"proposition_scope\":\"technical_correctness\",\"hypotheses\":[...],\"evidence\":[...]}",
+        minimal_example: "uncover adjudicate ach --input examples/ramanujan_audit/ach_case.json",
+        common_mistake: "Must include both role='null' and role='deception' hypotheses on one orthogonal axis.",
+    })
+    s.push(SchemaEntry {
+        key: "adjudicate publication-gate",
+        command: "uncover adjudicate publication-gate --manifest <publication_manifest.json> --report <draft.md>",
+        description: "Hard final publication gate enforcing integrity, ACH, novelty ceiling, and prohibited certainty/superlative phrases.",
+        required_flags: "--manifest, --report",
+        input_schema: "Publication manifest JSON + Markdown report draft.",
+        minimal_example: "uncover adjudicate publication-gate --manifest examples/ramanujan_audit/publication_manifest.json --report examples/ramanujan_audit/report_excerpt.md",
+        common_mistake: "Run `uncover report-check` first to catch phantom EVID-NNN citations or omitted UNK-NNN gaps.",
+    })
+    s
+}
+
+pub fn run_schema(argv: Vec<str>) -> uncover.util.CmdResult {
+    let schemas = all_schemas()
+    let query_parts: Vec<str> = []
+    let show_all = false
+    for a in argv {
+        if a == "--all" {
+            show_all = true
+        } else if !a.starts_with("-") {
+            query_parts.push(uncover.util.to_lower_ascii(a))
+        }
+    }
+    if show_all || query_parts.is_empty() {
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"available_schemas_count\":")
+        b.push_u64(schemas.len())
+        b.push_str(",\"usage\":\"uncover schema <command> [subcommand]\",\"commands\":{")
+        for i in 0..schemas.len() {
+            if i > 0 { b.push_byte(',') }
+            let sc = schemas[i]
+            uncover.util.push_json_str(mut b, sc.key)
+            b.push_str(":{\"command\":")
+            uncover.util.push_json_str(mut b, sc.command)
+            b.push_str(",\"required_flags\":")
+            uncover.util.push_json_str(mut b, sc.required_flags)
+            b.push_byte('}')
+        }
+        b.push_str("}}")
+        let raw = b.to_str() ?? "{}"
+        return uncover.util.ok_result("META", "schema", uncover.util.pretty_json(raw))
+    }
+
+    let query = std.text.join(query_parts, " ")
+    for sc in schemas {
+        if sc.key == query {
+            return uncover.util.ok_result("META", "schema", format_entry(sc))
+        }
+    }
+    let matches: Vec<SchemaEntry> = []
+    for sc in schemas {
+        if sc.key.starts_with(query) || sc.key.contains(query) {
+            matches.push(sc.clone())
+        }
+    }
+    if matches.len() == 1 {
+        return uncover.util.ok_result("META", "schema", format_entry(matches[0]))
+    }
+    if matches.len() > 1 {
+        let keys: Vec<str> = []
+        for m in matches { keys.push(m.key.clone()) }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"query\":")
+        uncover.util.push_json_str(mut b, query)
+        b.push_str(",\"matching_schemas\":")
+        b.push_str(uncover.util.json_str_array(keys))
+        b.push_str("}")
+        return uncover.util.ok_result("META", "schema", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+    uncover.util.err_result(
+        1,
+        "META",
+        "schema",
+        "schema_not_found",
+        "user_input",
+        true,
+        "No schema found for '${query}'.",
+        "Run `uncover schema --all` to list all documented schemas.",
+    )
+}
+
+priv fn format_entry(sc: SchemaEntry) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"command_key\":")
+    uncover.util.push_json_str(mut b, sc.key)
+    b.push_str(",\"command\":")
+    uncover.util.push_json_str(mut b, sc.command)
+    b.push_str(",\"description\":")
+    uncover.util.push_json_str(mut b, sc.description)
+    b.push_str(",\"required_flags\":")
+    uncover.util.push_json_str(mut b, sc.required_flags)
+    b.push_str(",\"input_file_schema\":")
+    uncover.util.push_json_str(mut b, sc.input_schema)
+    b.push_str(",\"minimal_example\":")
+    uncover.util.push_json_str(mut b, sc.minimal_example)
+    b.push_str(",\"common_mistakes\":[")
+    uncover.util.push_json_str(mut b, sc.common_mistake)
+    b.push_str("]}")
+    uncover.util.pretty_json(b.to_str() ?? "{}")
+}

@@ -1,0 +1,280 @@
+namespace uncover.route
+
+pub fn sniff_magic(path: str) -> str needs { std.sys.Fs } {
+    let raw = try std.sys.Fs.read(path)
+    let bytes = match raw {
+        .Ok(b) => b
+        .Err(_) => return "unreadable"
+    }
+    let v = bytes.view_of()
+    if v.len >= 8 && v[0] == 137u8 && v[1] == 'P' && v[2] == 'N' && v[3] == 'G' {
+        return "png"
+    }
+    if v.len >= 3 && v[0] == 255u8 && v[1] == 216u8 && v[2] == 255u8 {
+        return "jpeg"
+    }
+    if v.len >= 4 && ((v[0] == 'I' && v[1] == 'I' && v[2] == 42u8 && v[3] == 0u8) || (v[0] == 'M' && v[1] == 'M' && v[2] == 0u8 && v[3] == 42u8)) {
+        return "tiff"
+    }
+    if v.len >= 6 && v[0] == 'G' && v[1] == 'I' && v[2] == 'F' && v[3] == '8' {
+        return "gif"
+    }
+    if v.len >= 12 && v[0] == 'R' && v[1] == 'I' && v[2] == 'F' && v[3] == 'F' && v[8] == 'W' && v[9] == 'E' && v[10] == 'B' && v[11] == 'P' {
+        return "webp"
+    }
+    if v.len >= 5 && v[0] == '%' && v[1] == 'P' && v[2] == 'D' && v[3] == 'F' && v[4] == '-' {
+        return "pdf"
+    }
+    if v.len >= 16 && v[0] == 'S' && v[1] == 'Q' && v[2] == 'L' && v[3] == 'i' && v[4] == 't' && v[5] == 'e' {
+        return "sqlite"
+    }
+    if v.len >= 4 && v[0] == 'P' && v[1] == 'K' && v[2] == 3u8 && v[3] == 4u8 {
+        return "zip"
+    }
+    if v.len >= 2 && v[0] == 31u8 && v[1] == 139u8 {
+        return "archive"
+    }
+    if v.len >= 8 && v[4] == 'f' && v[5] == 't' && v[6] == 'y' && v[7] == 'p' {
+        return "mp4_or_mov"
+    }
+    let check_n = if v.len < 512 { v.len } else { 512 }
+    for i in 0..check_n {
+        if v[i] == 0u8 { return "binary" }
+    }
+    "text_or_other"
+}
+
+pub fn run_route(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let parsed = uncover.util.parse_args(argv, ["--json"])
+    if parsed.positionals.is_empty() {
+        return uncover.util.err_result(
+            2,
+            "ROUTE",
+            "route",
+            "invalid_arguments",
+            "user_input",
+            true,
+            "Missing target argument for `uncover route <target>`.",
+            "Pass a local file, directory, URL, or raw string: `uncover route ./target`.",
+        )
+    }
+    let raw_target = parsed.positionals[0]
+    let question = parsed.get_or("--question", "")
+    let q = uncover.util.to_lower_ascii(question)
+
+    let target_kind: str = "literal_text"
+    let domain_lane: str = "General Investigation"
+    let feasibility_required: bool = false
+    let first_moves: Vec<str> = []
+    let reference_guide: str = "references/workflow-and-evidence.md"
+    let pitfalls: Vec<str> = []
+
+    if raw_target.starts_with("http://") || raw_target.starts_with("https://") {
+        target_kind = "url"
+        domain_lane = "Archive Accessibility, Prior-Art & Viral-Claim Check"
+        let q_arg = if question.is_empty() { "<keywords>" } else { question.clone() }
+        if uncover.util.to_lower_ascii(raw_target).contains("github.com/") {
+            first_moves.push("uncover check-github-repo --repo <owner/name> --query \"${q_arg}\" --include-prs --case ./case --summary")
+        }
+        first_moves.push("uncover check-archive --url \"${raw_target}\" --case ./case --summary")
+        first_moves.push("uncover search-prior-art --query \"${q_arg}\" --sources arxiv,crossref,openalex,ia,wayback,wikidata --case ./case --summary")
+        reference_guide = "references/archive-and-prior-art.md"
+        pitfalls.push("Never treat HTTP 401/402/403/timeout/paywall as proof of absence.")
+        pitfalls.push("Do not bypass paywalls, CAPTCHAs, or authentication gates.")
+    } else {
+        let st_res = try std.sys.Fs.stat(raw_target)
+        match st_res {
+            .Ok(st) if st.kind is .Dir => {
+                target_kind = "directory"
+                let has_lean = dir_has_lean(raw_target)
+                if has_lean {
+                    domain_lane = "Lane E: Formal Math & Lean 4 Proof Audit"
+                    first_moves.push("uncover math audit-lean --input \"${raw_target}\" --case ./case --summary")
+                    reference_guide = "references/science-and-math.md"
+                    pitfalls.push("Check for sorry, admit, custom axiom, unsafe, implemented_by, and native_decide.")
+                } else {
+                    domain_lane = "Multi-Artifact Investigation Folder"
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id DIR_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    pitfalls.push("Hash all raw sources before analysis; keep duplicate mirrors under one physical_collection_id.")
+                }
+            }
+            .Ok(st) if st.kind is .File => {
+                let magic = sniff_magic(raw_target)
+                let ext = uncover.util.file_ext_lower(raw_target)
+                let tag = if ext.is_empty() { magic.clone() } else { ext.clone() }
+                target_kind = "file:${tag}"
+                if ext == ".lean" {
+                    domain_lane = "Lane E: Formal Math & Lean 4 Proof Audit"
+                    first_moves.push("uncover math audit-lean --input \"${raw_target}\" --case ./case --summary")
+                    reference_guide = "references/science-and-math.md"
+                    pitfalls.push("Headlines or grep never substitute for audit-lean + kernel verification.")
+                } else if magic == "pdf" || ext == ".pdf" {
+                    domain_lane = "Stage 1/3: Primary PDF Custody & Forensic Inspection"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id PDF_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --extract-text --case ./case --summary")
+                    pitfalls.push("Check incremental %%EOF edit count, timestamp mismatches, and black-box redaction overlays.")
+                } else if ext == ".docx" || ext == ".xlsx" || ext == ".pptx" || ext == ".epub" {
+                    domain_lane = "Stage 1/3: Office / EPUB Document Forensics"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id DOC_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --extract-text --case ./case --summary")
+                    pitfalls.push("Inspect tracked deletions, comments, hidden sheets, and speaker notes.")
+                } else if magic == "sqlite" || ext == ".sqlite" || ext == ".sqlite3" || ext == ".db" {
+                    domain_lane = "Stage 1/3: Read-Only SQLite Database Forensics"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id DB_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    reference_guide = "references/forensics-and-entities.md"
+                    pitfalls.push("Never mutate raw SQLite evidence; check companion -wal/-shm files.")
+                } else if ext == ".eml" {
+                    domain_lane = "Stage 1/3: Email Header & Provenance Forensics"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id EML_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    reference_guide = "references/forensics-and-entities.md"
+                    pitfalls.push("Verify Return-Path, Reply-To, Received hops, and SPF/DKIM/DMARC headers.")
+                } else if ext == ".html" || ext == ".htm" || ext == ".har" {
+                    domain_lane = "Stage 1/3: Web Page / HAR Capture Forensics"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id WEB_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    pitfalls.push("Inspect HTML comments, JSON-LD metadata, and third-party origins.")
+                } else if magic == "zip" || magic == "archive" || ext == ".zip" || ext == ".tar" || ext == ".gz" {
+                    domain_lane = "Stage 1/3: Archive Container Triage"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id ARC_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    pitfalls.push("Check zip-bomb ratios and path-traversal members before extracting.")
+                } else if magic == "png" || magic == "jpeg" || magic == "tiff" || magic == "webp" || magic == "gif" {
+                    domain_lane = "Lane C/A: Image Forensics or Visual Fragment Join"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id IMG_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                    first_moves.push("uncover forensics image-audit --input \"${raw_target}\" --case ./case --summary")
+                    reference_guide = "references/forensics-and-entities.md"
+                    pitfalls.push("Check for trailing bytes after JPEG FFD9 / PNG IEND and magic-vs-extension mismatch.")
+                } else if ext == ".csv" || ext == ".tsv" {
+                    domain_lane = "Lane B/C: Tabular Profiling, Linkage, Benford & Spatiotemporal Audit"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id TBL_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover forensics csv-profile --input \"${raw_target}\" --case ./case --summary")
+                    let head_txt = uncover.util.to_lower_ascii(read_head_text(raw_target))
+                    if head_txt.contains("name") || head_txt.contains("person") || head_txt.contains("dob") {
+                        first_moves.push("uncover graph link --input \"${raw_target}\" --id-col record_id --fields full_name:name,city:text --threshold 0.80 --case ./case --summary")
+                    }
+                    if head_txt.contains("amount") || head_txt.contains("value") || head_txt.contains("total") || head_txt.contains("invoice") {
+                        first_moves.push("uncover forensics benford --input \"${raw_target}\" --column amount --case ./case --summary")
+                    }
+                    reference_guide = "references/forensics-and-entities.md"
+                    pitfalls.push("Benford firewall rejects N < 50, span < 1.5 dex, or assigned IDs.")
+                } else if ext == ".json" {
+                    let head_txt = read_head_text(raw_target)
+                    if head_txt.contains("\"claim_registry\"") || head_txt.contains("\"adversarial_review\"") {
+                        domain_lane = "Stage 4/5: Integrity & Publication Gate Audit"
+                        first_moves.push("uncover integrity full-audit --input \"${raw_target}\" --report ./case/report_draft.md --case ./case --summary")
+                        first_moves.push("uncover adjudicate publication-gate --manifest \"${raw_target}\" --report ./case/report_draft.md --case ./case --summary")
+                        reference_guide = "references/integrity-and-publication-gate.md"
+                    } else if head_txt.contains("\"hypotheses\"") && head_txt.contains("\"evidence\"") {
+                        domain_lane = "Stage 5: Orthogonal Heuer ACH Adjudication"
+                        first_moves.push("uncover adjudicate ach --input \"${raw_target}\" --case ./case --summary")
+                        reference_guide = "references/integrity-and-publication-gate.md"
+                    } else if head_txt.contains("\"observations\"") || head_txt.contains("\"epochs\"") || head_txt.contains("\"flux\"") {
+                        domain_lane = "Lane D: Scientific Archive Anomaly Mining"
+                        first_moves.push("uncover science fade-screen --input \"${raw_target}\" --case ./case --summary")
+                        reference_guide = "references/science-and-math.md"
+                    } else if head_txt.contains("\"cords\"") || head_txt.contains("\"khipu\"") {
+                        domain_lane = "Lane A: Archaic Bookkeeping & Khipu Sum Audit"
+                        first_moves.push("uncover decipher audit-ledger --input \"${raw_target}\" --system khipu_physical --case ./case --summary")
+                        reference_guide = "references/decipherment-and-ciphers.md"
+                    } else {
+                        domain_lane = "Stage 1: Structured JSON Artifact"
+                        first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id JSON_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    }
+                } else if ext == ".atf" || ext == ".xml" {
+                    domain_lane = "Lane A: Ancient Script / EpiDoc Decipherment"
+                    feasibility_required = true
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id TXT_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover gate script --input \"${raw_target}\" --gelb-type III --draws 500 --seed 42 --case ./case --summary")
+                    reference_guide = "references/decipherment-and-ciphers.md"
+                } else if magic == "binary" {
+                    domain_lane = "Stage 1/3: Binary Artifact Inspection"
+                    first_moves.push("uncover ingest --input \"${raw_target}\" --schema auto --artifact-id BIN_01 --physical-collection-id COLL_01 --case ./case --summary")
+                    first_moves.push("uncover inspect --input \"${raw_target}\" --case ./case --summary")
+                } else {
+                    let content = uncover.util.read_text_or(raw_target, "")
+                    let trimmed = content.trim()
+                    let words = uncover.util.split_words_lower(trimmed)
+                    if ext == ".cipher" || (trimmed.len() > 0 && trimmed.len() < 80 && (q.contains("cipher") || words.len() <= 4)) {
+                        domain_lane = "Lane A: Short Cryptogram / Cipher (Gate Mandatory)"
+                        feasibility_required = true
+                        first_moves.push("uncover gate cipher --input \"${raw_target}\" --cipher-model homophonic --alphabet-size 26 --case ./case --summary")
+                        first_moves.push("uncover decipher initialism-bayes --input \"${raw_target}\" --case ./case --summary")
+                        reference_guide = "references/decipherment-and-ciphers.md"
+                        pitfalls.push("STOP immediately if STOP_BELOW_UNICITY triggers.")
+                    } else if words.len() >= 500 {
+                        domain_lane = "Lane C: Stylometry, Collation & Authorship Audit"
+                        first_moves.push("uncover forensics collate --left \"${raw_target}\" --right ./comparison.txt --case ./case --summary")
+                        first_moves.push("uncover forensics stylometry-attribute --questioned \"${raw_target}\" --candidates ./candidates.json --impostors ./impostors.json --case ./case --summary")
+                        reference_guide = "references/forensics-and-entities.md"
+                    } else {
+                        domain_lane = "Lane A: Text / Script / Cipher Triage"
+                        feasibility_required = true
+                        first_moves.push("uncover gate cipher --input \"${raw_target}\" --cipher-model monoalphabetic --alphabet-size 26 --case ./case --summary")
+                        reference_guide = "references/decipherment-and-ciphers.md"
+                    }
+                }
+            }
+            _ => {
+                let trimmed = raw_target.trim()
+                if trimmed.len() < 120 {
+                    domain_lane = "Lane A: Short Cryptogram / Literal String (Gate Mandatory)"
+                    feasibility_required = true
+                    first_moves.push("uncover gate cipher --text \"${trimmed}\" --cipher-model homophonic --alphabet-size 26 --case ./case --summary")
+                    first_moves.push("uncover decipher initialism-bayes --text \"${trimmed}\" --case ./case --summary")
+                    reference_guide = "references/decipherment-and-ciphers.md"
+                    pitfalls.push("Check Shannon unicity before running any solver.")
+                } else {
+                    first_moves.push("Save target to ./case/raw/target.txt, hash with uncover ingest, then re-run uncover route.")
+                }
+            }
+        }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"target\":")
+    uncover.util.push_json_str(mut b, raw_target)
+    b.push_str(",\"target_kind\":")
+    uncover.util.push_json_str(mut b, target_kind)
+    b.push_str(",\"domain_lane\":")
+    uncover.util.push_json_str(mut b, domain_lane)
+    b.push_str(",\"feasibility_gate_required\":")
+    b.push_str(if feasibility_required { "true" } else { "false" })
+    b.push_str(",\"first_moves\":")
+    b.push_str(uncover.util.json_str_array(first_moves))
+    b.push_str(",\"reference_guide\":")
+    uncover.util.push_json_str(mut b, reference_guide)
+    b.push_str(",\"pitfalls\":")
+    b.push_str(uncover.util.json_str_array(pitfalls))
+    b.push_byte('}')
+    uncover.util.ok_result("ROUTE", "route", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn dir_has_lean(dir: str) -> bool needs { std.sys.Fs } {
+    let entries = try std.sys.Fs.list(dir)
+    match entries {
+        .Ok(xs) => {
+            for e in xs {
+                if e.name.ends_with(".lean") || e.name == "lakefile.toml" {
+                    return true
+                }
+            }
+            false
+        }
+        .Err(_) => false
+    }
+}
+
+priv fn read_head_text(path: str) -> str needs { std.sys.Fs } {
+    let txt = uncover.util.read_text_or(path, "")
+    if txt.len() > 2048 {
+        let end = txt.floor_char_boundary(2048)
+        let s: view str = txt[0..end]
+        s.to_owned()
+    } else {
+        txt
+    }
+}

@@ -1,0 +1,297 @@
+namespace uncover.graph
+
+// Lane B: Probabilistic Entity Linkage (Soundex + Damerau-Levenshtein) &
+// Bi-Temporal Knowledge Graph (valid_from/valid_to + ingested_at + event_status).
+
+pub fn run_graph(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    if subcmd == "link" { return cmd_link(argv) }
+    if subcmd == "ingest" { return cmd_graph_ingest(argv) }
+    if subcmd == "query-as-of" { return cmd_query_as_of(argv) }
+    if subcmd == "temporal-components" { return cmd_temporal_components(argv) }
+    if subcmd == "detect-contradictions" { return cmd_detect_contradictions(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "graph ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown graph subcommand '${subcmd}'.", "Use link, ingest, query-as-of, temporal-components, or detect-contradictions.")
+}
+
+pub fn soundex(name: str) -> str {
+    let up = uncover.util.to_upper_ascii(name.trim())
+    let letters = std.bytes.Bytes.new()
+    for i in 0..up.len() {
+        let c = up.byte(i)
+        if c >= 'A' && c <= 'Z' { letters.push_byte(c) }
+    }
+    if letters.is_empty() { return "0000" }
+    let v = letters.view_of()
+    let out = std.bytes.Bytes.new()
+    out.push_byte(v[0])
+    let prev = soundex_digit(v[0])
+    for i in 1..v.len {
+        let d = soundex_digit(v[i])
+        if d != '0' && d != prev {
+            out.push_byte(d)
+            if out.len() == 4 { break }
+        }
+        prev = d
+    }
+    while out.len() < 4 { out.push_byte('0') }
+    out.to_str() ?? "0000"
+}
+
+priv fn soundex_digit(c: u8) -> u8 {
+    if c == 'B' || c == 'F' || c == 'P' || c == 'V' { return '1' }
+    if c == 'C' || c == 'G' || c == 'J' || c == 'K' || c == 'Q' || c == 'S' || c == 'X' || c == 'Z' { return '2' }
+    if c == 'D' || c == 'T' { return '3' }
+    if c == 'L' { return '4' }
+    if c == 'M' || c == 'N' { return '5' }
+    if c == 'R' { return '6' }
+    '0'
+}
+
+pub fn levenshtein_sim(a_raw: str, b_raw: str) -> f64 {
+    let a = uncover.util.to_lower_ascii(a_raw.trim())
+    let b = uncover.util.to_lower_ascii(b_raw.trim())
+    let m = a.len()
+    let n = b.len()
+    if m == 0 && n == 0 { return 1.0 }
+    if m == 0 || n == 0 { return 0.0 }
+    let prev: Vec<u64> = []
+    for j in 0..(n + 1) { prev.push(j) }
+    for i in 1..(m + 1) {
+        let cur: Vec<u64> = [i]
+        for j in 1..(n + 1) {
+            let cost: u64 = if a.byte(i - 1) == b.byte(j - 1) { 0 } else { 1 }
+            let del = prev[j] + 1
+            let ins = cur[j - 1] + 1
+            let sub = prev[j - 1] + cost
+            let best = if del < ins { del } else { ins }
+            cur.push(if sub < best { sub } else { best })
+        }
+        prev = cur
+    }
+    let dist = prev[n]
+    let max_len = if m > n { m } else { n }
+    1.0 - (dist.to_f64() / max_len.to_f64())
+}
+
+priv fn cmd_link(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let id_col = p.get_or("--id-col", "id")
+    let thresh = uncover.util.parse_f64_clean(p.get_or("--threshold", "0.75")) ?? 0.75
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "graph link", "file_not_found", "user_input", true, "Records CSV not found: ${inp}", "Pass --input records.csv")
+    }
+    let lines = raw.lines()
+    if lines.len() < 2 {
+        return uncover.util.ok_result("ANALYSIS", "graph link", uncover.util.pretty_json("{\"verdict\":\"NO_CANDIDATE_PAIRS\",\"records_count\":0,\"matched_pairs\":[]}"))
+    }
+    let headers = uncover.util.parse_csv_line(lines[0], ',')
+    let id_idx: u64 = 0
+    for i in 0..headers.len() {
+        if headers[i].trim() == id_col { id_idx = i }
+    }
+    let rows: Vec<Vec<str>> = []
+    for li in 1..lines.len() {
+        let ln = lines[li].trim()
+        if !ln.is_empty() { rows.push(uncover.util.parse_csv_line(lines[li], ',')) }
+    }
+    let pairs: Vec<str> = []
+    for i in 0..rows.len() {
+        for j in (i + 1)..rows.len() {
+            let score_sum: f64 = 0.0
+            let cmp_n: u64 = 0
+            for ci in 0..headers.len() {
+                if ci == id_idx { continue }
+                if ci < rows[i].len() && ci < rows[j].len() {
+                    let s1 = rows[i][ci]
+                    let s2 = rows[j][ci]
+                    let lev = levenshtein_sim(s1, s2)
+                    let snd_bonus = if soundex(s1) == soundex(s2) && soundex(s1) != "0000" { 0.15 } else { 0.0 }
+                    let sc = if lev + snd_bonus > 1.0 { 1.0 } else { lev + snd_bonus }
+                    score_sum += sc
+                    cmp_n += 1
+                }
+            }
+            let avg = if cmp_n > 0 { score_sum / cmp_n.to_f64() } else { 0.0 }
+            if avg >= thresh {
+                let id_a = if id_idx < rows[i].len() { rows[i][id_idx] } else { "${i}" }
+                let id_b = if id_idx < rows[j].len() { rows[j][id_idx] } else { "${j}" }
+                pairs.push("${id_a} <-> ${id_b} (score=${uncover.util.fmt_f64(avg, 3)})")
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if pairs.is_empty() { "NO_LINKAGE_MATCHES_ABOVE_THRESHOLD" } else { "PROBABILISTIC_LINKS_FOUND" })
+    b.push_str(",\"records_count\":")
+    b.push_u64(rows.len())
+    b.push_str(",\"threshold\":")
+    b.push_str(uncover.util.fmt_f64(thresh, 3))
+    b.push_str(",\"matched_pairs_count\":")
+    b.push_u64(pairs.len())
+    b.push_str(",\"matched_pairs\":")
+    b.push_str(uncover.util.json_str_array(pairs))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "graph link", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_graph_ingest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Clock } {
+    let p = uncover.util.parse_args(argv, ["--auto-supersede"])
+    let db = p.get_or("--db", "")
+    let inp = p.get_or("--input", "")
+    if db.is_empty() || inp.is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "graph ingest", "invalid_arguments", "user_input", true, "--db and --input are required.", "Run `uncover schema graph ingest`.")
+    }
+    let raw = match uncover.util.read_text_opt(inp) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "graph ingest", "file_not_found", "user_input", true, "Edges JSON not found: ${inp}", "Verify path.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "graph ingest", "invalid_json", "user_input", true, "Invalid JSON.", "Fix JSON.")
+    }
+    let prev = uncover.util.read_text_or(db, "")
+    let out = std.bytes.Bytes.new()
+    out.push_str(prev)
+    let added: u64 = 0
+    let now = uncover.util.utc_now_iso()
+    if root.get_view("edges") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let src = uncover.util.json_get_str(obj, "source", "")
+                let tgt = uncover.util.json_get_str(obj, "target", "")
+                let rel = uncover.util.json_get_str(obj, "relation", "related")
+                let vf = uncover.util.json_get_str(obj, "valid_from", "1970-01-01")
+                let vt = uncover.util.json_get_str(obj, "valid_to", "")
+                let st = uncover.util.json_get_str(obj, "event_status", "completed")
+                let sid = uncover.util.json_get_str(obj, "source_id", "UNSPECIFIED")
+                out.push_str("{\"source\":")
+                uncover.util.push_json_str(mut out, src)
+                out.push_str(",\"target\":")
+                uncover.util.push_json_str(mut out, tgt)
+                out.push_str(",\"relation\":")
+                uncover.util.push_json_str(mut out, rel)
+                out.push_str(",\"valid_from\":")
+                uncover.util.push_json_str(mut out, vf)
+                out.push_str(",\"valid_to\":")
+                uncover.util.push_json_str(mut out, vt)
+                out.push_str(",\"event_status\":")
+                uncover.util.push_json_str(mut out, st)
+                out.push_str(",\"source_id\":")
+                uncover.util.push_json_str(mut out, sid)
+                out.push_str(",\"ingested_at\":")
+                uncover.util.push_json_str(mut out, now)
+                out.push_str("}\n")
+                added += 1
+            }
+        }
+    }
+    let _ = try std.sys.write_text(db, out.to_str() ?? "")
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"BITEMPORAL_EDGES_INGESTED\",\"db\":")
+    uncover.util.push_json_str(mut b, db)
+    b.push_str(",\"edges_added\":")
+    b.push_u64(added)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "graph ingest", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn read_graph_edges(db: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let out: Vec<std.json.Value> = []
+    let raw = uncover.util.read_text_or(db, "")
+    for line in raw.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        if uncover.util.json_parse_opt(t) is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+priv fn cmd_query_as_of(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let db = p.get_or("--db", "")
+    let as_of = p.get_or("--as-of", "9999-12-31")
+    let edges = read_graph_edges(db)
+    let kept: Vec<str> = []
+    for e in edges {
+        let vf = uncover.util.json_get_str(e, "valid_from", "")
+        let vt = uncover.util.json_get_str(e, "valid_to", "")
+        let after_start = vf.is_empty() || vf <= as_of
+        let before_end = vt.is_empty() || as_of <= vt
+        if after_start && before_end { kept.push(e.encode()) }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"QUERY_AS_OF_COMPLETE\",\"as_of\":")
+    uncover.util.push_json_str(mut b, as_of)
+    b.push_str(",\"active_edges_count\":")
+    b.push_u64(kept.len())
+    b.push_str(",\"edges\":[")
+    for i in 0..kept.len() {
+        if i > 0 { b.push_byte(',') }
+        b.push_str(kept[i])
+    }
+    b.push_str("]}")
+    uncover.util.ok_result("ANALYSIS", "graph query-as-of", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_temporal_components(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let db = p.get_or("--db", "")
+    let cutoff = p.get_or("--cutoff", "9999-12-31")
+    let edges = read_graph_edges(db)
+    let nodes: Set<str> = Set.new()
+    let active: u64 = 0
+    for e in edges {
+        let vf = uncover.util.json_get_str(e, "valid_from", "")
+        if vf.is_empty() || vf <= cutoff {
+            active += 1
+            let _ = nodes.insert(uncover.util.json_get_str(e, "source", ""))
+            let _ = nodes.insert(uncover.util.json_get_str(e, "target", ""))
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"TEMPORAL_COMPONENTS_COMPUTED\",\"cutoff\":")
+    uncover.util.push_json_str(mut b, cutoff)
+    b.push_str(",\"active_edges\":")
+    b.push_u64(active)
+    b.push_str(",\"active_nodes\":")
+    b.push_u64(nodes.len())
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "graph temporal-components", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn cmd_detect_contradictions(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let db = p.get_or("--db", "")
+    let edges = read_graph_edges(db)
+    let seen: Map<str, str> = Map.new()
+    let contradictions: Vec<str> = []
+    for e in edges {
+        let src = uncover.util.json_get_str(e, "source", "")
+        let rel = uncover.util.json_get_str(e, "relation", "")
+        let tgt = uncover.util.json_get_str(e, "target", "")
+        let vf = uncover.util.json_get_str(e, "valid_from", "")
+        let st = uncover.util.json_get_str(e, "event_status", "completed")
+        let key = "${src}|${rel}|${vf}"
+        if seen.get_view(key) is .Some(prev_tgt) {
+            if prev_tgt != tgt {
+                contradictions.push("Conflict on (${src}, ${rel}, ${vf}): '${prev_tgt}' vs '${tgt}'")
+            }
+        } else {
+            seen.insert(key, tgt.clone())
+        }
+        if st == "planned" {
+            contradictions.push("Event (${src} ${rel} ${tgt} on ${vf}) is marked 'planned' — do not report as completed without completion evidence.")
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if contradictions.is_empty() { "NO_CONTRADICTIONS_DETECTED" } else { "CONTRADICTIONS_OR_PLANNED_EVENTS_FLAGGED" })
+    b.push_str(",\"edges_scanned\":")
+    b.push_u64(edges.len())
+    b.push_str(",\"findings\":")
+    b.push_str(uncover.util.json_str_array(contradictions))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "graph detect-contradictions", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

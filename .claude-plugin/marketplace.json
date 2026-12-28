@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "uncover-anything",
-  "description": "Evidence-first investigation, decipherment, forensics, scientific archive mining, and formal math verification skill & stdlib CLI.",
+  "description": "Evidence-first investigation, artifact forensics, decipherment, scientific archive mining, and formal math verification skill & pure Blood native CLI.",
   "owner": {
     "name": "Jacob Cuthbertson",
     "url": "https://github.com/ItIsCuthNotCup"
@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "uncover-anything",
-      "description": "Zero-MCP stdlib CLI & agent skill for decipherment, forensics, historical integrity, ACH adjudication, archive mining, and Lean 4 auditing.",
+      "description": "Zero-MCP pure Blood native CLI & agent skill for artifact forensics, decipherment, historical integrity, ACH adjudication, archive mining, and Lean 4 auditing.",
       "source": "./",
       "category": "research"
     }
