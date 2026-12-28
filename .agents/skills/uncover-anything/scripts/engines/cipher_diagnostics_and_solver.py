@@ -388,18 +388,20 @@ def build_ngram_models() -> tuple[list[float], list[float], list[float]]:
         if i + 2 < len(nums):
             t3_cnt[(a * 26 + nums[i + 1]) * 26 + nums[i + 2]] += w_prose
 
-    # Augment smoothly with clean OS wordlist for broad vocabulary coverage if available
-    wl = Path("/usr/share/dict/american-english")
-    if wl.exists():
-        with wl.open("r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                w = line.strip()
-                if w.isalpha() and w.isascii() and w.islower() and len(w) >= 3:
-                    wn = [ord(c) - 97 for c in w]
-                    for i in range(len(wn) - 1):
-                        b2_cnt[wn[i] * 26 + wn[i + 1]] += 0.25
-                    for i in range(len(wn) - 2):
-                        t3_cnt[(wn[i] * 26 + wn[i + 1]) * 26 + wn[i + 2]] += 0.35
+    # Augment smoothly with bundled/OS clean wordlist for broad vocabulary coverage
+    _eng_dir = str(Path(__file__).resolve().parent)
+    if _eng_dir not in sys.path:
+        sys.path.insert(0, _eng_dir)
+    from _wordlist import iter_wordlist, resolve_wordlist
+    wl = resolve_wordlist()
+    if wl is not None:
+        for w in iter_wordlist(wl):
+            if w.isalpha() and w.isascii() and w.islower() and len(w) >= 3:
+                wn = [ord(c) - 97 for c in w]
+                for i in range(len(wn) - 1):
+                    b2_cnt[wn[i] * 26 + wn[i + 1]] += 0.25
+                for i in range(len(wn) - 2):
+                    t3_cnt[(wn[i] * 26 + wn[i + 1]) * 26 + wn[i + 2]] += 0.35
 
     u1_tot = sum(u1_cnt)
     b2_tot = sum(b2_cnt)

@@ -188,11 +188,13 @@ def enumerate_short_cipher_matches(
         return {"ran": False, "reason": "No clean OS wordlist found (provide --wordlist)."}
 
     by_len: dict[int, list[str]] = collections.defaultdict(list)
-    with wordlist_path.open("r", encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            w = line.strip()
-            if w.isalpha() and w.isascii() and w.islower() and 2 <= len(w) <= n:
-                by_len[len(w)].append(w.upper())
+    _eng_dir = str(Path(__file__).resolve().parent)
+    if _eng_dir not in sys.path:
+        sys.path.insert(0, _eng_dir)
+    from _wordlist import iter_wordlist
+    for w in iter_wordlist(wordlist_path):
+        if w.isalpha() and w.isascii() and w.islower() and 2 <= len(w) <= n:
+            by_len[len(w)].append(w.upper())
     for k in by_len:
         by_len[k] = sorted(set(by_len[k]))
 
@@ -300,9 +302,11 @@ def run_cipher_gate(args) -> dict:
     unicity_margin = n / unicity_distance if unicity_distance > 0 else 0.0
 
     # Multi-solution enumeration on short ciphers (M14)
-    wl = Path(args.wordlist) if args.wordlist else Path("/usr/share/dict/american-english")
-    if not wl.exists():
-        wl = None
+    _eng_dir = str(Path(__file__).resolve().parent)
+    if _eng_dir not in sys.path:
+        sys.path.insert(0, _eng_dir)
+    from _wordlist import resolve_wordlist
+    wl = resolve_wordlist(args.wordlist)
     multi_enum = enumerate_short_cipher_matches(tokens, wl, max_hits=120)
 
     # Heuristic cipher cluster triage & hard gate verdict
@@ -750,7 +754,7 @@ def main():
     p_c.add_argument("--key-length", type=int, default=8, help="Assumed Vigenere key length if cipher-model=vigenere.")
     p_c.add_argument("--alphabet-size", type=int, default=26, help="Plaintext/ciphertext alphabet size.")
     p_c.add_argument("--redundancy", type=float, default=3.25, help="Language redundancy D in bits/char (English ~3.25).")
-    p_c.add_argument("--wordlist", default="/usr/share/dict/american-english", help="Clean OS dictionary path for M14 enumeration.")
+    p_c.add_argument("--wordlist", default=None, help="Optional clean dictionary path (.txt or .txt.gz); defaults to bundled ENABLE1 wordlist.")
 
     p_s = sub.add_parser("script", help="Multi-metric script scorecard (dedup, permutation-null entropy, Cramer's V, allograph hapax).")
     p_s.add_argument("--input", required=True, help="Line-delimited inscription file (one inscription per line, space-separated signs).")

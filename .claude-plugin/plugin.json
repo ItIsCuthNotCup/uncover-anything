@@ -1,6 +1,6 @@
 {
   "name": "uncover-anything",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Evidence-first investigation, decipherment, historical research integrity, digital forensics, scientific archive mining, and formal math verification using a zero-MCP Python stdlib CLI.",
   "author": {
     "name": "Jacob Cuthbertson",

@@ -56,3 +56,16 @@ uncover forensics solar-chronolocate --lat 37.7749 --lon -122.4194 --date 2026-0
 uncover forensics material-dating --input manuscript_anchors.json --case ./case --summary
 uncover forensics image-audit --input photo.jpg --case ./case --summary
 ```
+
+---
+
+## Document Collation & Tabular CSV Forensics (v3.1)
+
+- **Draft-to-final & cross-witness collation (`forensics collate`):** Computes deterministic word n-gram overlap, longest contiguous verbatim matching passages, and lift ratio against negative-control texts (never conflating overlap with copying direction):
+  ```bash
+  uncover forensics collate --left draft.txt --right published.txt --controls ctrl1.txt,ctrl2.txt --ngram 3 --case ./case --summary
+  ```
+- **Tabular CSV/TSV forensic profiler (`forensics csv-profile`):** Profiles column types, null rates, exact duplicate rows, suspicious round-number shares (`%100`), IQR outliers, and automatic Benford eligibility (`N>=50`, span `>=1.5` dex) before running `forensics benford`:
+  ```bash
+  uncover forensics csv-profile --input ledger.csv --case ./case --summary
+  ```

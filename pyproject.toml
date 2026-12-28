@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uncover-anything"
-version = "3.0.0"
-description = "Evidence-first investigation, decipherment, historical research integrity, forensics, scientific archive mining, and formal math verification CLI & Agent Skill."
+version = "3.1.0"
+description = "Universal evidence-first investigation, artifact inspection, decipherment, historical research integrity, forensics, scientific archive mining, and formal math verification CLI & Agent Skill."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "Jacob Cuthbertson" }]
-keywords = ["agent-skills", "forensics", "cryptanalysis", "decipherment", "research-integrity", "lean4", "ach"]
+keywords = ["agent-skills", "forensics", "cryptanalysis", "decipherment", "research-integrity", "lean4", "ach", "artifact-inspection"]
 classifiers = [
   "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
@@ -31,14 +32,16 @@ Repository = "https://github.com/ItIsCuthNotCup/uncover-anything"
 Issues = "https://github.com/ItIsCuthNotCup/uncover-anything/issues"
 
 [project.scripts]
-uncover = "uncover_anything.uncover:main"
+uncover = "uncover_anything.scripts.uncover:main"
 
 [tool.setuptools]
-packages = ["uncover_anything", "uncover_anything.engines"]
+packages = ["uncover_anything", "uncover_anything.scripts", "uncover_anything.scripts.engines"]
 
 [tool.setuptools.package-dir]
-uncover_anything = ".agents/skills/uncover-anything/scripts"
-"uncover_anything.engines" = ".agents/skills/uncover-anything/scripts/engines"
+uncover_anything = ".agents/skills/uncover-anything"
+"uncover_anything.scripts" = ".agents/skills/uncover-anything/scripts"
+"uncover_anything.scripts.engines" = ".agents/skills/uncover-anything/scripts/engines"
 
 [tool.setuptools.package-data]
-"uncover_anything.engines" = ["*.cpp"]
+uncover_anything = ["SKILL.md", "references/*.md", "evals/*.json"]
+"uncover_anything.scripts.engines" = ["*.cpp", "data/*.gz"]

@@ -47,13 +47,14 @@ class _ArchiveMockHandler(http.server.BaseHTTPRequestHandler):
 
 
 class TestUncoverCLI(unittest.TestCase):
-    def test_doctor_reports_all_17_assets(self) -> None:
+    def test_doctor_reports_all_required_assets(self) -> None:
         p = run_uncover("doctor", "--json")
         self.assertEqual(p.returncode, 0, p.stderr)
         data = json.loads(p.stdout)
         self.assertEqual(data["status"], "OK")
-        self.assertEqual(data["engines_available_count"], 17)
-        self.assertEqual(data["engines_required_count"], 17)
+        self.assertGreaterEqual(data["engines_required_count"], 22)
+        self.assertEqual(data["engines_available_count"], data["engines_required_count"])
+        self.assertTrue(data["optional_tools"]["bundled_english_wordlist"]["available"])
 
     def test_route_across_8_target_classes(self) -> None:
         with tempfile.TemporaryDirectory() as td:

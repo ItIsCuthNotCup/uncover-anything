@@ -58,3 +58,23 @@ Never rely on raw general VLMs for primary diplomatic transcription of ancient, 
 1. **Disjoint Ownership (`M15`):** Every parallel author agent receives strictly disjoint directories and output filenames. Audit upstream repositories with full recursive Git trees (`git ls-tree -r`), never capped `/contents/` endpoints.
 2. **Read-Only Peer Verifiers (`M16`):** Pair specialist author workers ~3:1 with read-only adversarial verifiers who inspect raw primary sources, check SQLite/JSON parity, rerun deterministic scripts, and attempt to break claims before integration. Never let verifiers edit authors' files.
 3. **Quarantine Synthetic/Suspected Fakes:** Never mix synthetic demo samples or suspected forgeries into empirical benchmarks.
+
+---
+
+## Universal Artifact Inspector, Schema Catalog, Error Contract & Case Builders (v3.1)
+
+- **Universal forensic inspection (`uncover inspect`):** Pure-stdlib inspection of PDFs (incremental `%%EOF` edits, `/Info` vs. XMP timestamps, bounded `/FlateDecode` text extraction, black-box redaction-layer overlap), Office/EPUB (DOCX tracked deletions/comments, XLSX hidden/veryHidden sheets, PPTX speaker notes), ZIP/TAR (zip-bomb & path-traversal checks), SQLite (strictly read-only `?mode=ro` + WAL warning), EML (SPF/DKIM/DMARC & header spoofing mismatches), HTML/HAR, images/binaries (magic mismatch, JPEG `FFD9` / PNG `IEND` trailing payloads), and directories.
+  ```bash
+  uncover inspect --input ./raw/document.pdf --extract-text --case ./case --summary
+  ```
+- **Universal ingestion (`uncover ingest`):** Auto-detects magic bytes first so PDFs, Office docs, ZIP/TAR, SQLite, EML, generic JSON/CSV, plain text, binaries, and directories (deterministic manifest SHA-256) all ingest cleanly without misrouting to specialist epigraphy validators.
+- **Built-in schema catalog (`uncover schema`):** Run `uncover schema <group> [subcmd]` (or `uncover schema --all`) to get the exact JSON/CSV input schema and copy-pasteable minimal example before invoking any engine.
+- **Structured error contract & `--max-bytes`:** Non-JSON engine failures automatically emit structured JSON (`error_code`, `retry_class`, `retryable`, `remediation`, `schema_command`). Pass `--max-bytes <N>` to cap stdout while keeping full outputs in `--case`.
+- **Incremental case builders & report linter:**
+  ```bash
+  uncover source add ./case --id SRC-001 --source-type original_document --physical-collection-id COLL_01
+  uncover claim add ./case --assertion "..." --epistemic-type observed --source-id SRC-001 --central
+  uncover scaffold-audit ./case
+  uncover report-check ./case --report ./case/report_draft.md
+  ```
+- **Cross-platform setup & self-test:** `uncover setup --client <claude-code|codex|cursor|antigravity|gemini-cli|opencode|windsurf|all>` and `uncover selftest --json`.

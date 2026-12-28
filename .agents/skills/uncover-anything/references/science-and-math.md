@@ -44,3 +44,14 @@ uncover math audit-lean --input proof_dir_or_file.lean --case ./case --summary
 When auditing Ramanujan notebooks, historical manuscripts, or viral AI proof claims:
 - Check primary editions (Berndt *Ramanujan's Notebooks*, Andrews–Berndt *Lost Notebook*), OEIS, MathSciNet/zbMATH, arXiv, and Mathlib/Lean Zulip across alternative notations.
 - Mathematical correctness proves **technical validity only** — never historical priority or external recognition. Route every candidate finding through **`uncover integrity full-audit`** and **`uncover adjudicate publication-gate`**.
+
+---
+
+## Arbitrary-Precision Safe Expression Evaluator (v3.1)
+
+- **`math eval`:** Safe AST-based arbitrary-precision `Decimal` evaluator (10–100 digits, zero `eval()`) supporting `pi`, `e`, `phi`, `sqrt`, `cbrt`, `ln`, `log10`, `exp`, `sin`, `cos`, `tan`, `factorial`, `gamma(z)`, and Borwein Chebyshev-accelerated Riemann `zeta(s)` with functional-equation analytic continuation for `s <= 0`:
+  ```bash
+  uncover math eval --expr "zeta(3/2)/zeta(3)" --digits 50 --case ./case --summary
+  uncover math eval --expr "zeta(2)" --compare "pi**2/6" --digits 50
+  ```
+  Remember: high-precision numerical agreement is strictly `NUMERICALLY_CONSISTENT`, never a formal proof.

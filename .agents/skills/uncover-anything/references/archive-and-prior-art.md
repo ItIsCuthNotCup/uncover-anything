@@ -51,3 +51,17 @@ Before leaving `NOVELTY_UNVERIFIED`, audit all six vectors:
 - An `"open"` or `"unsolved"` catalogue label is **never** proof of novelty (catalogue updates lag behind solved papers/PRs — see the Martínez 1920 regression case).
 - Zero hits from a query only means *"0 hits returned by source X for query Q on YYYY-MM-DD"* — state the exact query boundary explicitly.
 - Preserve every failed, truncated, timed-out, or paywalled check inside `prior_art_audit.failed_queries` and `unknowns.json`.
+
+---
+
+## Expanded Open Connectors, Recursive GitHub Audits & Viral-Claim Triage (v3.1)
+
+- **Expanded `search-prior-art` sources:** Now supports 9 zero-key open APIs: `arxiv`, `crossref`, `openalex`, `ia`, `oeis`, `wayback` (Wayback Machine CDX), `wikipedia`, `wikidata`, and `europepmc`.
+- **Full recursive GitHub repo audit (`check-github-repo`):** Queries `git/trees/<branch>?recursive=1` (avoiding the 1,000-entry `/contents/` truncation trap) plus optional PR/issue search (`--include-prs`), and explicitly logs `tree_truncated` and `prs_and_issues_incomplete`:
+  ```bash
+  uncover check-github-repo --repo owner/name --query "keyword" --include-prs --case ./case --summary
+  ```
+- **One-command viral-claim triage (`triage`):** Combines `claim-triage` red-flag classification with live `check-archive` checks and Wayback Machine CDX snapshot lookup:
+  ```bash
+  uncover triage --claim "AI cracked an ancient script overnight!" --url "https://example.org/post" --case ./case --summary
+  ```

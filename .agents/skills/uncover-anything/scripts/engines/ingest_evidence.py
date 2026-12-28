@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
 """
-ingest_evidence.py — Deterministic Evidence Ingestion, SHA-256 Hashing,
-W3C PROV-O Logging, Schema Validation (ATF, EpiDoc/Leiden, CLDF, FtM 4.0),
+ingest_evidence.py — Deterministic Universal Evidence Ingestion, SHA-256 Hashing,
+W3C PROV-O Logging, Schema Validation (ATF, EpiDoc/Leiden, CLDF, FtM 4.0, PDF,
+Office, Archive, SQLite, Email, JSON, CSV, Text, Binary, Directory),
 and Image/Media Physical Metadata Scanner.
 
-Part of the `ingest-artifact-evidence` universal Uncover skill.
+Part of the `uncover-anything` universal investigation CLI (v3.1.0).
 Zero mandatory external dependencies (Python 3.10+ stdlib; optional PIL/exiftool/c2patool).
 """
+
+from __future__ import annotations
 
 import argparse
 import csv
 import datetime
+import email
+import email.policy
 import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tarfile
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 try:
@@ -26,6 +34,14 @@ try:
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
+
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 
 FTM_VALID_SCHEMAS = {
@@ -46,6 +62,10 @@ LEIDEN_PATTERNS = {
     "underdot_unclear": r"[\u0323]",
 }
 
+OFFICE_EXTS = {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub"}
+ARCHIVE_EXTS = {".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
+MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".gif", ".bmp"}
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -55,8 +75,30 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def sha256_directory(root: Path, max_files: int = 5000) -> tuple[str, list[dict], bool]:
+    """Compute deterministic manifest SHA-256 over sorted relative file paths + file hashes."""
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        for fn in filenames:
+            files.append(Path(dirpath) / fn)
+    truncated = len(files) > max_files
+    h = hashlib.sha256()
+    entries: list[dict] = []
+    for p in files[:max_files]:
+        rel = p.relative_to(root).as_posix()
+        try:
+            fhash = sha256_file(p)
+            size = p.stat().st_size
+        except OSError as exc:
+            fhash = f"UNREADABLE:{exc}"
+            size = -1
+        h.update(f"{rel}\t{fhash}\n".encode("utf-8"))
+        entries.append({"relative_path": rel, "sha256": fhash, "size_bytes": size})
+    if truncated:
+        h.update(f"TRUNCATED_TOTAL_FILES:{len(files)}\n".encode("utf-8"))
+    return h.hexdigest(), entries, truncated
 
 
 def build_prov_record(
@@ -65,7 +107,7 @@ def build_prov_record(
     sha256_hex: str,
     schema_type: str,
     agent_id: str,
-    tool_version: str = "ingest_evidence.py/2.0.0",
+    tool_version: str = "ingest_evidence.py/3.1.0",
     notes: str = "",
     source_type: str = "digitized_reproduction",
     physical_collection_id: str = "",
@@ -200,16 +242,12 @@ def validate_epidoc_or_leiden(text: str) -> dict:
 def validate_cldf_csv(path: Path) -> dict:
     errors = []
     warnings = []
-    with path.open("r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
+    delim = "\t" if path.suffix.lower() == ".tsv" else ","
+    with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+        reader = csv.DictReader(f, delimiter=delim)
         headers = reader.fieldnames or []
         rows = list(reader)
 
-    required_any = [
-        {"ID", "Language_ID", "Parameter_ID", "Form"},
-        {"ID", "Name"},
-        {"method_id", "family", "name"},
-    ]
     header_set = set(headers)
     cldf_standard_match = {"ID", "Language_ID", "Parameter_ID", "Form"}.issubset(header_set)
     if not headers:
@@ -222,7 +260,6 @@ def validate_cldf_csv(path: Path) -> dict:
             "(ID, Language_ID, Parameter_ID, Form). Add explicit Uncertainty/Provenance columns rather than cell colors."
         )
 
-    # Check for visual/spreadsheet anti-patterns (embedded formulas or raw formatting tokens)
     formula_cells = 0
     empty_id_rows = 0
     id_col = headers[0] if headers else None
@@ -259,6 +296,40 @@ def validate_cldf_csv(path: Path) -> dict:
     }
 
 
+def validate_generic_csv(path: Path) -> dict:
+    errors = []
+    warnings = []
+    delim = "\t" if path.suffix.lower() == ".tsv" else ","
+    try:
+        with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+            reader = csv.reader(f, delimiter=delim)
+            headers = next(reader, [])
+            row_count = 0
+            formula_cells = 0
+            for row in reader:
+                row_count += 1
+                for cell in row:
+                    if cell.startswith("="):
+                        formula_cells += 1
+    except Exception as exc:
+        return {"schema": "tabular_csv", "valid": False, "errors": [str(exc)]}
+    if not headers:
+        errors.append("CSV/TSV file has no header row.")
+    if formula_cells > 0:
+        warnings.append(f"Detected {formula_cells} spreadsheet formula cells starting with '='.")
+    return {
+        "schema": "tabular_csv",
+        "valid": len(errors) == 0,
+        "delimiter": delim,
+        "columns": headers,
+        "column_count": len(headers),
+        "row_count": row_count,
+        "formula_cells": formula_cells,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+
 def validate_ftm_json(path: Path) -> dict:
     errors = []
     warnings = []
@@ -267,7 +338,6 @@ def validate_ftm_json(path: Path) -> dict:
     if raw_text.startswith("["):
         entities = json.loads(raw_text)
     elif raw_text.startswith("{"):
-        # Support either single object or NDJSON
         lines = [ln for ln in raw_text.splitlines() if ln.strip()]
         if len(lines) > 1 and all(ln.strip().startswith("{") for ln in lines):
             entities = [json.loads(ln) for ln in lines]
@@ -310,6 +380,207 @@ def validate_ftm_json(path: Path) -> dict:
     }
 
 
+def validate_generic_json(path: Path) -> dict:
+    raw_text = path.read_text(encoding="utf-8", errors="replace").strip()
+    try:
+        if path.suffix.lower() == ".ndjson" or (
+            raw_text.startswith("{") and len(raw_text.splitlines()) > 1
+            and all(ln.strip().startswith("{") for ln in raw_text.splitlines() if ln.strip())
+        ):
+            rows = [json.loads(ln) for ln in raw_text.splitlines() if ln.strip()]
+            return {
+                "schema": "generic_ndjson",
+                "valid": True,
+                "record_count": len(rows),
+                "sample_keys": sorted(rows[0].keys())[:25] if rows and isinstance(rows[0], dict) else [],
+                "errors": [],
+            }
+        obj = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        return {"schema": "generic_json", "valid": False, "errors": [f"JSON parse error: {exc}"]}
+
+    if isinstance(obj, dict):
+        return {
+            "schema": "generic_json",
+            "valid": True,
+            "root_type": "object",
+            "top_level_keys": sorted(obj.keys())[:40],
+            "key_count": len(obj),
+            "errors": [],
+        }
+    if isinstance(obj, list):
+        return {
+            "schema": "generic_json",
+            "valid": True,
+            "root_type": "array",
+            "item_count": len(obj),
+            "sample_keys": sorted(obj[0].keys())[:25] if obj and isinstance(obj[0], dict) else [],
+            "errors": [],
+        }
+    return {"schema": "generic_json", "valid": True, "root_type": type(obj).__name__, "errors": []}
+
+
+def validate_pdf(path: Path) -> dict:
+    raw = path.read_bytes()
+    header_ok = raw.startswith(b"%PDF-")
+    ver_m = re.match(rb"%PDF-(\d+\.\d+)", raw[:16])
+    eof_count = raw.count(b"%%EOF")
+    pages = len(re.findall(rb"/Type\s*/Page\b", raw))
+    encrypted = b"/Encrypt" in raw
+    return {
+        "schema": "pdf_document",
+        "valid": header_ok,
+        "size_bytes": len(raw),
+        "pdf_version": ver_m.group(1).decode("ascii") if ver_m else None,
+        "page_object_count_approx": pages,
+        "incremental_eof_markers": eof_count,
+        "encrypted_marker_present": encrypted,
+        "next_recommended_command": f'uncover inspect --input "{path}"',
+        "errors": [] if header_ok else ["Missing %PDF- header."],
+    }
+
+
+def validate_office(path: Path) -> dict:
+    errors = []
+    members: list[str] = []
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            members = zf.namelist()
+    except zipfile.BadZipFile as exc:
+        errors.append(f"Invalid OOXML/EPUB zip container: {exc}")
+    return {
+        "schema": "office_or_epub_container",
+        "valid": len(errors) == 0,
+        "extension": path.suffix.lower(),
+        "size_bytes": path.stat().st_size,
+        "member_count": len(members),
+        "sample_members": members[:15],
+        "next_recommended_command": f'uncover inspect --input "{path}"',
+        "errors": errors,
+    }
+
+
+def validate_archive(path: Path) -> dict:
+    errors = []
+    members: list[str] = []
+    kind = "archive"
+    if zipfile.is_zipfile(path):
+        kind = "zip"
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                members = zf.namelist()
+        except Exception as exc:
+            errors.append(str(exc))
+    else:
+        try:
+            with tarfile.open(path, "r:*") as tf:
+                kind = "tar"
+                members = [m.name for m in tf.getmembers()]
+        except Exception as exc:
+            errors.append(f"Unrecognized or corrupt archive container: {exc}")
+    return {
+        "schema": f"{kind}_archive",
+        "valid": len(errors) == 0,
+        "size_bytes": path.stat().st_size,
+        "member_count": len(members),
+        "sample_members": members[:15],
+        "next_recommended_command": f'uncover inspect --input "{path}"',
+        "errors": errors,
+    }
+
+
+def validate_sqlite(path: Path) -> dict:
+    errors = []
+    tables: list[str] = []
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        con = sqlite3.connect(uri, uri=True)
+        try:
+            cur = con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")
+            tables = [r[0] for r in cur.fetchall()]
+        finally:
+            con.close()
+    except Exception as exc:
+        errors.append(f"SQLite read-only open failed: {exc}")
+    return {
+        "schema": "sqlite_database",
+        "valid": len(errors) == 0,
+        "size_bytes": path.stat().st_size,
+        "table_count": len(tables),
+        "tables": tables[:40],
+        "read_only_verified": True,
+        "next_recommended_command": f'uncover inspect --input "{path}"',
+        "errors": errors,
+    }
+
+
+def validate_email(path: Path) -> dict:
+    try:
+        msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+        return {
+            "schema": "rfc5322_email",
+            "valid": True,
+            "from": str(msg.get("From", "")),
+            "to": str(msg.get("To", "")),
+            "subject": str(msg.get("Subject", "")),
+            "date": str(msg.get("Date", "")),
+            "message_id": str(msg.get("Message-ID", "")),
+            "received_hop_count": len(msg.get_all("Received", [])),
+            "next_recommended_command": f'uncover inspect --input "{path}"',
+            "errors": [],
+        }
+    except Exception as exc:
+        return {"schema": "rfc5322_email", "valid": False, "errors": [str(exc)]}
+
+
+def validate_plain_text(path: Path) -> dict:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    words = text.split()
+    return {
+        "schema": "plain_text",
+        "valid": True,
+        "size_bytes": path.stat().st_size,
+        "line_count": len(lines),
+        "word_count": len(words),
+        "char_count": len(text),
+        "errors": [],
+    }
+
+
+def validate_binary(path: Path) -> dict:
+    with path.open("rb") as fh:
+        head = fh.read(32)
+    return {
+        "schema": "generic_binary",
+        "valid": True,
+        "size_bytes": path.stat().st_size,
+        "magic_hex_prefix": head[:16].hex(),
+        "next_recommended_command": f'uncover inspect --input "{path}"',
+        "errors": [],
+    }
+
+
+def validate_directory(path: Path, entries: list[dict], truncated: bool) -> dict:
+    ext_counts: dict[str, int] = {}
+    total_bytes = 0
+    for e in entries:
+        ext = Path(e["relative_path"]).suffix.lower() or "(no_ext)"
+        ext_counts[ext] = ext_counts.get(ext, 0) + 1
+        if e["size_bytes"] >= 0:
+            total_bytes += e["size_bytes"]
+    return {
+        "schema": "directory_manifest",
+        "valid": True,
+        "file_count_hashed": len(entries),
+        "truncated_at_limit": truncated,
+        "total_size_bytes": total_bytes,
+        "extension_breakdown": dict(sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:25]),
+        "files_preview": entries[:30],
+        "errors": [],
+    }
+
+
 def inspect_media_file(path: Path) -> dict:
     raw = path.read_bytes()
     has_jumb = b"jumb" in raw
@@ -347,7 +618,6 @@ def inspect_media_file(path: Path) -> dict:
         except Exception as exc:
             ext_tools["c2patool_error"] = str(exc)
 
-    # Recommend physical capture modality instead of raw VLM transcription
     capture_guidance = (
         "Do NOT feed raw tablet/manuscript scans to a general VLM for primary transcription. "
         "Use GigaMesh MSII (3D clay/stone), Highlight RTI (shallow relief), MSI/XRF (palimpsests), "
@@ -368,42 +638,130 @@ def inspect_media_file(path: Path) -> dict:
     }
 
 
+def _looks_like_ftm(raw_text: str) -> bool:
+    try:
+        stripped = raw_text.strip()
+        if not stripped:
+            return False
+        if stripped.startswith("["):
+            data = json.loads(stripped)
+            sample = data[0] if isinstance(data, list) and data else None
+        elif stripped.startswith("{"):
+            first_line = next((ln for ln in stripped.splitlines() if ln.strip()), "")
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                obj = json.loads(first_line)
+            if isinstance(obj, dict) and isinstance(obj.get("entities"), list) and obj["entities"]:
+                sample = obj["entities"][0]
+            else:
+                sample = obj
+        else:
+            return False
+        return (
+            isinstance(sample, dict)
+            and isinstance(sample.get("schema"), str)
+            and isinstance(sample.get("properties"), dict)
+            and "id" in sample
+        )
+    except Exception:
+        return False
+
+
 def detect_schema(path: Path) -> str:
+    if path.is_dir():
+        return "directory"
+
     ext = path.suffix.lower()
-    if ext in {".atf"}:
-        return "atf"
-    if ext in {".xml", ".epidoc"}:
-        return "epidoc"
-    if ext in {".csv", ".tsv"}:
-        return "cldf"
-    if ext in {".json", ".ndjson", ".ftm"}:
-        return "ftm"
-    if ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}:
+    try:
+        with path.open("rb") as fh:
+            head_bytes = fh.read(4096)
+    except OSError:
+        head_bytes = b""
+
+    # 1. Magic-byte detection first (prevents .pdf or binaries from being misclassified as EpiDoc)
+    if head_bytes.startswith(b"%PDF-"):
+        return "pdf"
+    if head_bytes.startswith(b"SQLite format 3\x00"):
+        return "sqlite"
+    if (
+        head_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        or head_bytes.startswith(b"\xff\xd8\xff")
+        or head_bytes.startswith((b"II*\x00", b"MM\x00*", b"GIF87a", b"GIF89a"))
+        or (head_bytes.startswith(b"RIFF") and head_bytes[8:12] == b"WEBP")
+    ):
         return "media"
-    # Sniff text
-    head = path.read_text(encoding="utf-8", errors="ignore")[:500].strip()
-    if head.startswith("&P") or head.startswith("&Q") or "@tablet" in head:
+    if head_bytes.startswith(b"PK\x03\x04"):
+        return "office" if ext in OFFICE_EXTS else "archive"
+    if head_bytes.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")) or ext in ARCHIVE_EXTS:
+        return "archive"
+
+    # 2. Extension-guided structured formats
+    if ext == ".atf":
         return "atf"
-    if head.startswith("<"):
+    if ext in {".epidoc"}:
         return "epidoc"
-    if head.startswith("{") or head.startswith("["):
-        return "ftm"
-    return "epidoc"
+    if ext in {".eml"}:
+        return "email"
+    if ext in MEDIA_EXTS:
+        return "media"
+    if ext in {".csv", ".tsv"}:
+        delim = "\t" if ext == ".tsv" else ","
+        first_line = head_bytes.decode("utf-8", errors="replace").splitlines()[:1]
+        if first_line:
+            cols = {c.strip() for c in next(csv.reader(first_line, delimiter=delim), [])}
+            if {"ID", "Language_ID", "Parameter_ID", "Form"}.issubset(cols):
+                return "cldf"
+        return "csv"
+    if ext in {".json", ".ndjson", ".ftm"}:
+        if ext == ".ftm":
+            return "ftm"
+        try:
+            full_text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            full_text = ""
+        return "ftm" if _looks_like_ftm(full_text) else "json"
+
+    # 3. Binary vs text sniff
+    if b"\x00" in head_bytes:
+        return "binary"
+
+    head = head_bytes.decode("utf-8", errors="ignore")[:1000].strip()
+    if head.startswith(("&P", "&Q")) or "@tablet" in head:
+        return "atf"
+    if ext == ".xml" or head.startswith("<"):
+        if "<TEI" in head or "tei-c.org" in head or "<epidoc" in head.lower():
+            return "epidoc"
+        return "text"
+    if re.search(r"(?m)^From:\s+.+\n(?:.*\n){0,8}(?:Subject|Date|To):\s+", head):
+        return "email"
+    if head.startswith(("{", "[")):
+        try:
+            full_text = path.read_text(encoding="utf-8", errors="replace")
+            json.loads(full_text)
+            return "ftm" if _looks_like_ftm(full_text) else "json"
+        except Exception:
+            pass
+    return "text"
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Deterministic evidence ingestion: SHA-256 hashing, W3C PROV-O logging, and schema validation."
+        description="Deterministic universal evidence ingestion: SHA-256 hashing, W3C PROV-O logging, and schema validation."
     )
-    ap.add_argument("--input", required=True, help="Path to artifact file to ingest and validate.")
+    ap.add_argument("--input", required=True, help="Path to artifact file or directory to ingest and validate.")
     ap.add_argument(
         "--schema",
         default="auto",
-        choices=["auto", "atf", "epidoc", "cldf", "ftm", "media"],
+        choices=[
+            "auto", "atf", "epidoc", "cldf", "ftm", "media",
+            "pdf", "office", "archive", "sqlite", "email",
+            "json", "csv", "text", "binary", "directory",
+        ],
         help="Target data standard to validate against (default: auto).",
     )
     ap.add_argument("--artifact-id", default=None, help="Stable identifier for the artifact (defaults to filename stem).")
-    ap.add_argument("--agent", default="Gemini Neon (Antigravity)", help="Agent/model identifier for W3C PROV-O log.")
+    ap.add_argument("--agent", default="uncover-anything/3.1.0", help="Agent/model identifier for W3C PROV-O log.")
     ap.add_argument("--prov-log", default=None, help="Optional path to append JSON-LD W3C PROV-O entry (NDJSON).")
     ap.add_argument("--notes", default="", help="Optional ingestion notes recorded in W3C PROV-O activity.")
     ap.add_argument(
@@ -433,26 +791,49 @@ def main():
 
     path = Path(args.input).expanduser().resolve()
     if not path.exists():
-        print(json.dumps({"error": f"Input file not found: {path}"}), file=sys.stderr)
+        print(json.dumps({"error": f"Input path not found: {path}"}), file=sys.stderr)
         sys.exit(2)
 
     schema = detect_schema(path) if args.schema == "auto" else args.schema
-    artifact_id = args.artifact_id or path.stem
-    digest = sha256_file(path)
+    artifact_id = args.artifact_id or (path.name if path.is_dir() else path.stem)
 
-    if schema == "atf":
-        validation = validate_atf(path.read_text(encoding="utf-8"))
-    elif schema == "epidoc":
-        validation = validate_epidoc_or_leiden(path.read_text(encoding="utf-8"))
-    elif schema == "cldf":
-        validation = validate_cldf_csv(path)
-    elif schema == "ftm":
-        validation = validate_ftm_json(path)
-    elif schema == "media":
-        validation = inspect_media_file(path)
+    if path.is_dir():
+        schema = "directory"
+        digest, dir_entries, truncated = sha256_directory(path)
+        validation = validate_directory(path, dir_entries, truncated)
     else:
-        print(json.dumps({"error": f"Unsupported schema: {schema}"}), file=sys.stderr)
-        sys.exit(2)
+        digest = sha256_file(path)
+        if schema == "atf":
+            validation = validate_atf(path.read_text(encoding="utf-8", errors="replace"))
+        elif schema == "epidoc":
+            validation = validate_epidoc_or_leiden(path.read_text(encoding="utf-8", errors="replace"))
+        elif schema == "cldf":
+            validation = validate_cldf_csv(path)
+        elif schema == "ftm":
+            validation = validate_ftm_json(path)
+        elif schema == "media":
+            validation = inspect_media_file(path)
+        elif schema == "pdf":
+            validation = validate_pdf(path)
+        elif schema == "office":
+            validation = validate_office(path)
+        elif schema == "archive":
+            validation = validate_archive(path)
+        elif schema == "sqlite":
+            validation = validate_sqlite(path)
+        elif schema == "email":
+            validation = validate_email(path)
+        elif schema == "json":
+            validation = validate_generic_json(path)
+        elif schema == "csv":
+            validation = validate_generic_csv(path)
+        elif schema == "text":
+            validation = validate_plain_text(path)
+        elif schema == "binary":
+            validation = validate_binary(path)
+        else:
+            print(json.dumps({"error": f"Unsupported schema: {schema}"}), file=sys.stderr)
+            sys.exit(2)
 
     derived_list = [x.strip() for x in args.derived_from.split(",") if x.strip()]
     prov = build_prov_record(
@@ -481,6 +862,9 @@ def main():
         "artifact_id": artifact_id,
         "sha256": digest,
         "detected_schema": schema,
+        "source_type": args.source_type,
+        "physical_collection_id": args.physical_collection_id or "COLLECTION_TODO",
+        "retrieval_status": args.retrieval_status,
         "validation": validation,
         "prov_o": prov,
         "prov_log_written": logged,

@@ -131,7 +131,7 @@ def check_cross_tear_word_join(left_lines: list[str], right_lines: list[str], vo
 def main():
     ap = argparse.ArgumentParser(description="Multi-signal visual + physical + cross-tear textual fragment joiner.")
     ap.add_argument("--input", required=True, help="JSON list of fragments: [{'id', 'collection', 'image_path'?, 'edge_lines'?}]")
-    ap.add_argument("--wordlist", default="/usr/share/dict/american-english", help="Optional dictionary/lexicon file for cross-tear word checks.")
+    ap.add_argument("--wordlist", default=None, help="Optional dictionary/lexicon file (.txt or .txt.gz); defaults to bundled ENABLE1 wordlist.")
     ap.add_argument("--prior-joins", default=None, help="Optional JSON list of already-known joins [['idA','idB'], ...] to flag as PRIOR_KNOWN.")
     ap.add_argument("--max-shift", type=int, default=12, help="Max vertical/horizontal pixel alignment shift.")
     ap.add_argument("--top-k", type=int, default=20)
@@ -144,10 +144,14 @@ def main():
             prior_set.add(tuple(sorted([str(pair[0]), str(pair[1])])))
 
     vocab = set()
-    wl = Path(args.wordlist)
-    if wl.exists():
-        for ln in wl.read_text(encoding="utf-8", errors="ignore").splitlines():
-            w = ln.strip().lower()
+    _eng_dir = str(Path(__file__).resolve().parent)
+    if _eng_dir not in sys.path:
+        sys.path.insert(0, _eng_dir)
+    from _wordlist import iter_wordlist, resolve_wordlist
+    wl = resolve_wordlist(args.wordlist)
+    if wl is not None:
+        for ln in iter_wordlist(wl):
+            w = ln.lower()
             if len(w) >= 4:
                 vocab.add(w)
     # Also allow custom lexicon words supplied in fragment metadata
