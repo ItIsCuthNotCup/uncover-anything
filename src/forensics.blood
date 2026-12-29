@@ -3,7 +3,7 @@ namespace uncover.forensics
 // Lane C: Forensics, Collation, CSV Profiling, Benford, Stylometry,
 // Spatiotemporal (MAP/Rossmo/Brandes), Kinematics, Solar Chronolocation & Material Dating.
 
-pub fn run_forensics(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+pub fn run_forensics(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
     if subcmd == "collate" { return cmd_collate(argv) }
     if subcmd == "csv-profile" { return cmd_csv_profile(argv) }
     if subcmd == "benford" { return cmd_benford(argv) }
@@ -17,7 +17,9 @@ pub fn run_forensics(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult need
     if subcmd == "solar-chronolocate" { return cmd_solar(argv) }
     if subcmd == "material-dating" { return cmd_material_dating(argv) }
     if subcmd == "image-audit" { return cmd_image_audit(argv) }
-    uncover.util.err_result(2, "ANALYSIS", "forensics ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown forensics subcommand '${subcmd}'.", "Use collate, csv-profile, benford, stylometry-attribute, stylometry-rolling, map-cluster, rossmo-cgt, graph-centrality, video-gravity, video-dual-drop, solar-chronolocate, material-dating, or image-audit.")
+    if subcmd == "redaction-fit" { return uncover.crypto_enigma_forensics.cmd_redaction_fit(argv) }
+    if subcmd == "strip-reassemble" { return uncover.crypto_enigma_forensics.cmd_strip_reassemble(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "forensics ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown forensics subcommand '${subcmd}'.", "Use collate, csv-profile, benford, stylometry-attribute, stylometry-rolling, map-cluster, rossmo-cgt, graph-centrality, video-gravity, video-dual-drop, solar-chronolocate, material-dating, image-audit, redaction-fit, or strip-reassemble.")
 }
 
 // ---------------------------------------------------------------------------

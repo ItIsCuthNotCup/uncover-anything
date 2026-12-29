@@ -56,3 +56,38 @@ uncover decipher geometry-anomalies --input grid.txt --token-mode space --cols 1
 uncover decipher initialism-bayes --text "WRGOABABDMLIAOIWTBIMPANETPMLIABOAIAQCITTMTSAMSTGAB" --case ./case --summary
 uncover decipher calibrated-solve --input cipher.txt --restarts 16 --steps 2500 --seed 42 --case ./case --summary
 ```
+
+## 5. v5.0 Historical Cryptanalysis Workbench (`M23`–`M35`)
+
+Built directly from 27 landmark cracked historical codes (Kryptos K1–K3, Enigma I/M3, Lorenz SZ40/42, VENONA, Zodiac Z408/Z340, Mary Queen of Scots, Napoleon 1809, Copiale/Borg, Beale #2, ADFGVX, VIC) and Kryptos K4 exact elimination proofs:
+
+- **First-Move Triage (`M23`–`M24`):** Run `decipher classify` (IC, periodic peak, entropy, double-rate, Playfair/Polybius/ADFGVX/numeric/homophonic signatures) and `decipher kasiski` (Kasiski trigram GCD + Friedman column IC + lag autocorrelation + Lorenz/Tutte first-difference delta IC) before launching any solver.
+- **Exact Algebraic Proofs Before Brute Force (`M26`–`M30`):**
+  - `decipher quagmire-elim` (`M26`): Disjoint-Set Union over **all $26! \approx 4 \times 10^{26}$ arbitrary substitution alphabets** for Quagmire I, Quagmire II, Vig/Beau/VarBeau & linear-stepped schedules (reproduces K4's exact `P=13` proof natively in `<50 ms`).
+  - `decipher autokey-scan` (`M27`): Indicator-invariant (`ALL d = 0..25`) CTAK & PTAK eliminator across 4 tableaux + blind CTAK recovery (closes the non-zero Quagmire indicator blind spot).
+  - `decipher modular-tower` (`M28`): Multi-modulus `(C_i + b*i) mod m` & 2-adic tower (`m=2,4,8,16,32`) scanner with English-weighted **frozen-crib blind holdout** (`r4`, `r8`, `r16`) + Phipson–Smyth permutation p-values (reproduces K4 `b=7`, tower `[11,9,8,6,4]`, joint blind holdout `p=0.0040`).
+  - `decipher crib-drag` (`M29`): Multi-cipher crib dragger with Enigma no-fixed-point (`C_i != P_i`) filter, Turing–Welchman Bombe closed-loop menu counter & running-key 26×26 bigram scorer.
+  - `decipher depth-attack` (`M30`): VENONA/Lorenz/JN-25 multi-message key-reuse ("in-depth") kappa coincidence detector across relative shifts + mod-26 difference stream + crib drag.
+- **Classical, Compound & Machine Solvers (`M25`, `M31`–`M35`):**
+  - `decipher poly-solve` (`M25`): Multi-language (`en`/`de`/`fr`/`la`) Vigenère/Beaufort/VarBeau/Quagmire III key recovery via chi-square + 26×26 bigram coordinate ascent + `--dict` bundled 165k ENABLE1 keyword sweep (cracks real Kryptos K1 & K2 100%).
+  - `decipher transpose-scan` (`M31`): Rail Fence, Period-`k` decimation, Z340 2D Knight's-Move Diagonal (`--score homophonic` bigram-repeat mode!), Kryptos K3 Single/Double Matrix Rotations (cracks K3 100% blind!), and Columnar (`W=2..6` exact + `W=7..10` hill-climb).
+  - `decipher homophonic-solve` (`M32`): Tokenized (`char`/`space`/`comma`) multi-language (`en`/`de`/`fr`/`la`) homophonic & nomenclator SA solver (`V > 26`, crib locking, hapax flagging, shuffled null).
+  - `decipher book-scan` (`M33`): Beale #2 numeric book cipher decoder (`--one-based 1|0`), running-key corpus scanner, and 5×5 Polybius / 6×6 ADFGVX / VIC checkerboard diagnostics.
+  - `decipher enigma-scan` (`M35`): Authentic 3-rotor Wehrmacht Enigma I/M3 (Rotors I–V, UKW-B/C, exact `Q/E/V/J/Z` double-stepping, plugboard) simulator + 17,576-position/triple crib & bigram cracker.
+  - `decipher m10-control` (`M34`): Mandatory automated 7-family M10 positive-control certification harness — run before trusting any negative sweep result!
+
+```bash
+uncover decipher classify --text "..." --case ./case --summary
+uncover decipher kasiski --text "..." --max-period 25 --case ./case --summary
+uncover decipher poly-solve --text "..." --alphabet KRYPTOS --dict --case ./case --summary
+uncover decipher quagmire-elim --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --max-period 25 --case ./case --summary
+uncover decipher autokey-scan --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --alphabet KRYPTOS --max-lag 20 --case ./case --summary
+uncover decipher modular-tower --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --draws 1000 --seed 42 --case ./case --summary
+uncover decipher crib-drag --text "..." --crib "WEATHERREPORT" --case ./case --summary
+uncover decipher depth-attack --c1 "..." --c2 "..." --max-shift 30 --crib "SECRET" --case ./case --summary
+uncover decipher transpose-scan --text "..." --families all --score english --case ./case --summary
+uncover decipher homophonic-solve --input cipher.txt --token-mode space --lang fr --restarts 12 --seed 42 --case ./case --summary
+uncover decipher book-scan --mode book --corpus declaration.txt --text "115, 73, 24" --case ./case --summary
+uncover decipher enigma-scan --text "..." --rotors 2-4-1 --reflector B --crib "WEATHERREPORT" --crib-pos 0 --case ./case --summary
+uncover decipher m10-control --family all --length 180 --seed 42 --case ./case --summary
+```

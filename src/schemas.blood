@@ -77,12 +77,147 @@ pub fn all_schemas() -> Vec<SchemaEntry> {
     })
     s.push(SchemaEntry {
         key: "decipher calibrated-solve",
-        command: "uncover decipher calibrated-solve --input <cipher.txt> [--restarts 20] [--steps 1500] [--seed 42]",
-        description: "Native Blood compiled simulated-annealing / hill-climbing monoalphabetic solver with positive & shuffled null controls (M10).",
+        command: "uncover decipher calibrated-solve --input <cipher.txt> [--restarts 20] [--steps 3000] [--lang en] [--seed 42]",
+        description: "Native Blood compiled simulated-annealing monoalphabetic solver using empirical 26x26 log-bigram + trigram scoring with shuffled null control (M10).",
         required_flags: "--input or --text",
         input_schema: "Ciphertext string or file above unicity threshold.",
-        minimal_example: "uncover decipher calibrated-solve --input cipher.txt --restarts 20 --steps 2000 --seed 42",
-        common_mistake: "Run `uncover gate cipher` first; never invoke a solver on a STOP_BELOW_UNICITY target.",
+        minimal_example: "uncover decipher calibrated-solve --input cipher.txt --restarts 20 --steps 3000 --seed 42",
+        common_mistake: "Run `uncover gate cipher` and `uncover decipher classify` first; never invoke a solver on a STOP_BELOW_UNICITY target.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher classify",
+        command: "uncover decipher classify --input <file> | --text <str> [--token-mode auto|alpha|char|space|comma] [--lang en|de|fr|la]",
+        description: "Automated cipher-type fingerprinter (M23): computes IC, Friedman periodic IC peak, entropy, double-letter/Playfair/ADFGVX/numeric/homophonic signatures, and ranks candidate families.",
+        required_flags: "--input or --text",
+        input_schema: "Raw ciphertext string or file.",
+        minimal_example: "uncover decipher classify --text \"OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR\"",
+        common_mistake: "Always run `gate cipher` + `classify` before picking a solver family.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher kasiski",
+        command: "uncover decipher kasiski --input <file> | --text <str> [--max-period 25]",
+        description: "Periodic spectrum analyzer (M24): Kasiski repeated-trigram GCD votes, Friedman column IC, lag autocorrelation, and Lorenz/Tutte first-difference delta-stream periodic IC.",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext string or file (len >= 12).",
+        minimal_example: "uncover decipher kasiski --input cipher.txt --max-period 25",
+        common_mistake: "Check both raw Friedman IC and Lorenz delta-stream IC for stepped/wheel ciphers.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher poly-solve",
+        command: "uncover decipher poly-solve --input <file> | --text <str> [--period P] [--mode auto|vigenere|beaufort|varbeau] [--alphabet AZ|KRYPTOS|<kw>] [--lang en|de|fr|la]",
+        description: "Multi-language polyalphabetic key-recovery solver (M25): Vigenere, Beaufort, Variant Beaufort, and Quagmire III with chi-square + 26x26 bigram coordinate ascent and shuffled null control.",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext (len >= 16).",
+        minimal_example: "uncover decipher poly-solve --input k1.txt --alphabet KRYPTOS --period 10",
+        common_mistake: "Pass --alphabet KRYPTOS (or custom keyword) for Quagmire III tableaux.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher quagmire-elim",
+        command: "uncover decipher quagmire-elim --input <file> | --text <str> --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" [--alphabet AZ|KRYPTOS] [--max-period 25] [--slope 0]",
+        description: "Exact arbitrary-26! union-find algebraic eliminator (M26): proves which periods are mathematically impossible across ALL 4x10^26 alphabets for Quagmire I, Quagmire II, Vig/Beau/VarBeau, and linear-stepped keys.",
+        required_flags: "--input or --text, --cribs",
+        input_schema: "Ciphertext plus comma-separated 0-based pos:TEXT cribs.",
+        minimal_example: "uncover decipher quagmire-elim --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --max-period 25",
+        common_mistake: "Use 0-based character indices matching the stripped alphabetic ciphertext.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher autokey-scan",
+        command: "uncover decipher autokey-scan --input <file> | --text <str> [--cribs \"pos:TEXT,...\"] [--alphabet AZ|KRYPTOS] [--max-lag 24] [--max-errors 0]",
+        description: "Indicator-invariant (ALL d=0..25) CTAK & PTAK eliminator and blind ciphertext-autokey solver across all 4 tableaux (M27).",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext and optional --cribs.",
+        minimal_example: "uncover decipher autokey-scan --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --alphabet KRYPTOS --max-lag 24",
+        common_mistake: "Always sweep all 26 indicator alignments d=0..25 (built-in) so non-zero Quagmire indicators are never missed.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher modular-tower",
+        command: "uncover decipher modular-tower --input <file> | --text <str> --cribs \"pos:TEXT,...\" [--alphabet AZ|KA] [--max-mod 32] [--draws 2000] [--seed 42]",
+        description: "Multi-modulus & 2-adic collision tower scanner (C_i + b*i) mod 2^k with strict frozen-crib blind non-crib holdout correlation & Phipson-Smyth p-values (M28).",
+        required_flags: "--input or --text, --cribs",
+        input_schema: "Alphabetic ciphertext and cribs containing repeated plaintext letters.",
+        minimal_example: "uncover decipher modular-tower --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --draws 5000 --seed 42",
+        common_mistake: "Never claim significance from crib collisions alone without verifying blind non-crib holdout p-values.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher crib-drag",
+        command: "uncover decipher crib-drag --input <file> | --text <str> --crib <WORD> [--mode all|enigma|vigenere|beaufort] [--alphabet AZ|KRYPTOS]",
+        description: "Multi-cipher crib-dragger, Enigma no-fixed-point filter (C_i != P_i), Turing-Welchman Bombe closed-loop menu finder & running-key scorer (M29).",
+        required_flags: "--input or --text, --crib",
+        input_schema: "Alphabetic ciphertext and candidate crib word (len >= 3).",
+        minimal_example: "uncover decipher crib-drag --input enigma.txt --crib WETTERVORHERSAGE --mode all",
+        common_mistake: "A single fixed point (C_i == P_i) algebraically rules out a reflector Enigma alignment.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher depth-attack",
+        command: "uncover decipher depth-attack --c1 <str> --c2 <str> [--input 2line.txt] [--max-shift 20] [--crib <WORD>]",
+        description: "Multi-message key-reuse ('in-depth') detector & crib-drag solver (M30 — VENONA / Lorenz / JN-25): computes kappa coincidence z-score, difference stream, and drags cribs across message pairs.",
+        required_flags: "--c1 and --c2 (or 2-line --input)",
+        input_schema: "Two ciphertexts suspected of sharing an OTP, running key, or additive stream.",
+        minimal_example: "uncover decipher depth-attack --c1 \"...\" --c2 \"...\" --crib \"WEATHERREPORT\"",
+        common_mistake: "Check relative shifts with --max-shift in case reuse started mid-page or mid-message.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher transpose-scan",
+        command: "uncover decipher transpose-scan --input <file> | --text <str> [--families all|rail|decimate|matrix|columnar] [--score english|homophonic] [--max-width 7]",
+        description: "Multi-family transposition scanner (M31): Rail Fence, Z340 period-k / 2D diagonal knight's-move (homophonic bigram-repeat mode!), Kryptos K3 single/double matrix rotations, and columnar transposition.",
+        required_flags: "--input or --text",
+        input_schema: "Ciphertext string or file.",
+        minimal_example: "uncover decipher transpose-scan --input k3.txt --families matrix",
+        common_mistake: "Use --score homophonic for compound transposition+homophonic ciphers like Zodiac Z340.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher homophonic-solve",
+        command: "uncover decipher homophonic-solve --input <file> | --text <str> [--token-mode auto|char|space|comma] [--lang en|de|fr|la] [--cribs \"pos:WORD\"] [--restarts 14] [--steps 3000] [--seed 42]",
+        description: "Tokenized multi-language homophonic & nomenclator simulated-annealing solver (M32 — Z408/Z340, Copiale, Borg, Mary Queen of Scots, Charles V) with hapax/null screening and shuffled null control.",
+        required_flags: "--input or --text",
+        input_schema: "Arbitrary symbol/Unicode or space/comma-delimited numeric ciphertext (V can exceed 26).",
+        minimal_example: "uncover decipher homophonic-solve --input cipher.txt --token-mode char --lang en --restarts 16 --steps 4000",
+        common_mistake: "Use --token-mode space or comma for numeric nomenclators (e.g. Great Cipher 124 22 125).",
+    })
+    s.push(SchemaEntry {
+        key: "decipher book-scan",
+        command: "uncover decipher book-scan --mode <book|running-key|polybius|adfgvx|checkerboard> --input <file> | --text <str> [--corpus book.txt] [--cribs \"pos:WORD\"]",
+        description: "Book cipher decoder (Beale #2), running-key corpus scanner (Vig/Beau/VarBeau), and 5x5 Polybius / 6x6 ADFGVX / VIC straddling-checkerboard fractionation analyzer (M33).",
+        required_flags: "--mode, --input or --text",
+        input_schema: "Numeric indices (book mode), alphabetic cipher + --corpus + --cribs (running-key), or raw ciphertext (fractionation).",
+        minimal_example: "uncover decipher book-scan --mode book --text \"1, 5, 12, 24\" --corpus declaration.txt",
+        common_mistake: "Test both --one-based 1 and --one-based 0 for historical book ciphers.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher enigma-scan",
+        command: "uncover decipher enigma-scan --input <file> | --text <str> [--rotors 1-2-3|all] [--reflector B|C] [--plugs \"AB CD\"] [--crib <WORD>] [--crib-pos N] [--encrypt --pos AAA]",
+        description: "Authentic historical 3-rotor Enigma I/M3 simulator (Rotors I-V, UKW-B/C, exact double-stepping) and rotor-position crib/IC cracker (M35).",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext string or file.",
+        minimal_example: "uncover decipher enigma-scan --text \"...\" --rotors 1-2-3 --reflector B --crib \"WEATHERREPORT\"",
+        common_mistake: "Always run `decipher crib-drag` first to eliminate fixed-point (C_i == P_i) offsets.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher m10-control",
+        command: "uncover decipher m10-control [--family all|mono|vigenere|beaufort|quagmire3|ctak|columnar|k3-matrix|depth] [--length 180] [--seed 42]",
+        description: "Automated matched M10 positive-control benchmark harness (M34): encrypts embedded prose across cipher families, cracks each blind, and certifies exact recovery before trusting negative results.",
+        required_flags: "none",
+        input_schema: "Zero-input self-contained synthetic benchmark.",
+        minimal_example: "uncover decipher m10-control --family all --length 180 --seed 42",
+        common_mistake: "Never declare a cipher family eliminated until its matched M10 positive control passes.",
+    })
+    s.push(SchemaEntry {
+        key: "forensics redaction-fit",
+        command: "uncover forensics redaction-fit --width-px <N> | --chars <N> [--font-size 12] [--mono] [--tolerance-px 4] [--prefix P] [--suffix S] [--candidates list_or_file]",
+        description: "Redaction box width & candidate-multiplicity anti-hallucination auditor (M36): tests candidate lists or bundled 165k dictionary against measured pixel/char widths and blocks single-name guessing when many candidates fit.",
+        required_flags: "--width-px or --chars",
+        input_schema: "Measured redaction width + optional candidate list (defaults to bundled ENABLE1 wordlist).",
+        minimal_example: "uncover forensics redaction-fit --width-px 68 --font-size 12 --candidates \"Alice Smith,Robert Jones,John Doe\"",
+        common_mistake: "Width fit NEVER proves identity of a living person on its own (Zero Vigilante Naming).",
+    })
+    s.push(SchemaEntry {
+        key: "forensics strip-reassemble",
+        command: "uncover forensics strip-reassemble --input <strips.json>",
+        description: "Shredded document vertical-strip reassembler (M37): computes cross-cut empirical 26x26 bigram+trigram boundary scores across all lines and reconstructs strip order via multi-start TSP + 2-opt.",
+        required_flags: "--input",
+        input_schema: "{\"strips\":[{\"id\":\"S1\",\"lines\":[\"line1_part\",\"line2_part\"]}]}",
+        minimal_example: "uncover forensics strip-reassemble --input shredded_strips.json",
+        common_mistake: "Verify physical paper fiber/tear edges alongside text junction scores on real scans.",
     })
     s.push(SchemaEntry {
         key: "graph link",

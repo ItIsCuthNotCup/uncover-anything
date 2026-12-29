@@ -1,0 +1,922 @@
+namespace uncover.crypto_algebra
+
+// Exact Algebraic Eliminators, Polyalphabetic & Multi-Message Depth Solvers (v5.0.0):
+//   M25: poly-solve     — Multi-Language Vigenere / Beaufort / VarBeau / Quagmire III Solver
+//   M26: quagmire-elim  — Exact Arbitrary-26! Union-Find Crib Eliminator (Q1, Q2, Vig/Beau, Linear-Stepped)
+//   M27: autokey-scan   — Indicator-Invariant (ALL d=0..25) CTAK & PTAK Eliminator + Solver
+//   M30: depth-attack   — Multi-Message Key-Reuse ("In-Depth") Detector & Crib-Drag Solver (VENONA/Lorenz/JN-25)
+
+priv fn read_cipher_input(p: uncover.util.ParsedArgs) -> str needs { std.sys.Fs } {
+    let t = p.get_or("--text", "")
+    if !t.is_empty() { return t }
+    let ct = p.get_or("--ciphertext", "")
+    if !ct.is_empty() { return ct }
+    let inp = p.get_or("--input", "")
+    if !inp.is_empty() { return uncover.util.read_text_or(inp, "") }
+    ""
+}
+
+// ============================================================================
+// M25: Multi-Language Vigenere / Beaufort / VarBeau / Quagmire III Solver
+// ============================================================================
+priv fn decrypt_poly_vec(ct: Vec<u8>, key: Vec<u8>, mode: u64, fwd: Vec<u8>, inv: Vec<u8>) -> Vec<u8> {
+    let p_len = key.len()
+    let out: Vec<u8> = []
+    for i in 0..ct.len() {
+        let ci = inv[ct[i].to_u64()].to_u64()
+        let ki = key[i % p_len].to_u64()
+        let pi: u64 = if mode == 0 {
+            // Vigenere / Quagmire III: C = (P + K) mod 26 => P = (C - K) mod 26
+            (ci + 26 - ki) % 26
+        } else if mode == 1 {
+            // Beaufort: C = (K - P) mod 26 => P = (K - C) mod 26
+            (ki + 26 - ci) % 26
+        } else {
+            // Variant Beaufort: C = (P - K) mod 26 => P = (C + K) mod 26
+            (ci + ki) % 26
+        }
+        out.push(fwd[pi])
+    }
+    out
+}
+
+pub fn solve_poly_fixed(ct: Vec<u8>, period: u64, mode: u64, fwd: Vec<u8>, inv: Vec<u8>, lang: str) -> (Vec<u8>, Vec<u8>, f64) {
+    let uni = uncover.crypto_lang.lang_unigrams(lang.clone())
+    let tbl = uncover.crypto_lang.build_bigram_table(lang.clone())
+    let l = uncover.util.to_lower_ascii(lang.clone())
+    let use_tri = l == "en" || l == "english" || l.is_empty()
+
+    // 1. Per-column unigram chi-square initial key guess
+    let key: Vec<u8> = []
+    for r in 0..period {
+        let best_k: u8 = 0u8
+        let best_chi: f64 = 1.0e18
+        for k in 0..26u64 {
+            let cnt: Vec<u64> = []
+            for _ in 0..26u64 { cnt.push(0u64) }
+            let col_n: u64 = 0
+            let idx = r
+            while idx < ct.len() {
+                let ci = inv[ct[idx].to_u64()].to_u64()
+                let pi = if mode == 0 { (ci + 26 - k) % 26 } else if mode == 1 { (k + 26 - ci) % 26 } else { (ci + k) % 26 }
+                let ch = fwd[pi].to_u64()
+                cnt[ch] += 1
+                col_n += 1
+                idx += period
+            }
+            if col_n == 0 { continue }
+            let chi: f64 = 0.0
+            let nf = col_n.to_f64()
+            for c in 0..26u64 {
+                let e = uni[c] * nf
+                if e > 0.0001 {
+                    let d = cnt[c].to_f64() - e
+                    chi += (d * d) / e
+                }
+            }
+            if chi < best_chi {
+                best_chi = chi
+                best_k = k.to_u8()
+            }
+        }
+        key.push(best_k)
+    }
+
+    // 2. Coordinate-ascent + adjacent-pair (26x26) joint refinement maximizing full bigram + trigram score!
+    let pt = decrypt_poly_vec(ct.clone(), key.clone(), mode, fwd.clone(), inv.clone())
+    let cur_raw = uncover.crypto_lang.score_bigram_raw(pt.clone(), tbl.clone(), use_tri)
+    for _ in 0..4u64 {
+        let improved = false
+        for r in 0..period {
+            let best_k = key[r]
+            for k in 0..26u8 {
+                key[r] = k
+                let cand = decrypt_poly_vec(ct.clone(), key.clone(), mode, fwd.clone(), inv.clone())
+                let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                if sc > cur_raw {
+                    cur_raw = sc
+                    best_k = k
+                    improved = true
+                }
+            }
+            key[r] = best_k
+        }
+        // Adjacent-column joint optimization escapes single-column traps on short texts (e.g. 63-char Kryptos K1!)
+        if period >= 2 && ct.len() <= 200 {
+            for r in 0..period {
+                let r2 = (r + 1) % period
+                let bk1 = key[r]
+                let bk2 = key[r2]
+                for k1 in 0..26u8 {
+                    key[r] = k1
+                    for k2 in 0..26u8 {
+                        key[r2] = k2
+                        let cand = decrypt_poly_vec(ct.clone(), key.clone(), mode, fwd.clone(), inv.clone())
+                        let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                        if sc > cur_raw {
+                            cur_raw = sc
+                            bk1 = k1
+                            bk2 = k2
+                            improved = true
+                        }
+                    }
+                }
+                key[r] = bk1
+                key[r2] = bk2
+            }
+        }
+        if !improved { break }
+    }
+
+    let final_pt = decrypt_poly_vec(ct.clone(), key.clone(), mode, fwd.clone(), inv.clone())
+    let per_ch = if final_pt.len() > 1 { (cur_raw.to_f64() / 100.0) / (final_pt.len() - 1).to_f64() } else { -12.0 }
+    (key, final_pt, per_ch)
+}
+
+pub fn cmd_poly_solve(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
+    let p = uncover.util.parse_args(argv, ["--dict"])
+    let raw = read_cipher_input(p)
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    if ct.len() < 16 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher poly-solve", "too_short", "user_input", true,
+            "Need at least 16 alphabetic characters (got ${ct.len()}).", "Run `uncover schema decipher poly-solve`.")
+    }
+    let alph_spec = p.get_or("--alphabet", "AZ")
+    let lang = p.get_or("--lang", "en")
+    let mode_s = uncover.util.to_lower_ascii(p.get_or("--mode", "auto"))
+    let period_arg = uncover.util.parse_u64_or(p.get_or("--period", "0"), 0)
+    let max_p = uncover.util.parse_u64_or(p.get_or("--max-period", "16"), 16)
+    let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+    let use_dict = p.has("--dict")
+    let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet(alph_spec.clone())
+
+    // Determine candidate periods
+    let cand_periods: Vec<u64> = []
+    if period_arg >= 1 {
+        cand_periods.push(period_arg)
+    } else {
+        let lim = if ct.len() / 3 < max_p { ct.len() / 3 } else { max_p }
+        if lim < 2 { lim = 2 }
+        // Pick top 5 periods by Friedman IC
+        let ics: Vec<f64> = []
+        for _ in 0..(lim + 1) { ics.push(0.0) }
+        for per in 1..(lim + 1) {
+            let sum_ic: f64 = 0.0
+            let vc: u64 = 0
+            for r in 0..per {
+                let col: Vec<u8> = []
+                let idx = r
+                while idx < ct.len() { col.push(ct[idx]); idx += per }
+                if col.len() >= 2 { sum_ic += uncover.crypto_lang.compute_ic(col); vc += 1 }
+            }
+            if vc > 0 { ics[per] = sum_ic / vc.to_f64() }
+        }
+        let picked: Vec<bool> = []
+        for _ in 0..(lim + 1) { picked.push(false) }
+        for _ in 0..5u64 {
+            let bp: u64 = 0
+            let bv: f64 = -1.0
+            for per in 1..(lim + 1) {
+                if !picked[per] && ics[per] > bv {
+                    bv = ics[per]
+                    bp = per
+                }
+            }
+            if bp > 0 {
+                picked[bp] = true
+                cand_periods.push(bp)
+            }
+        }
+    }
+
+    let modes_to_try: Vec<u64> = if mode_s == "vigenere" || mode_s == "vig" || mode_s == "quagmire3" {
+        [0u64]
+    } else if mode_s == "beaufort" || mode_s == "beau" {
+        [1u64]
+    } else if mode_s == "varbeau" || mode_s == "variant_beaufort" {
+        [2u64]
+    } else {
+        [0u64, 1u64, 2u64]
+    }
+
+    let best_sc: f64 = -999.0
+    let best_per: u64 = 1
+    let best_mode: u64 = 0
+    let best_key: Vec<u8> = []
+    let best_pt: Vec<u8> = []
+
+    if use_dict {
+        // Exact bundled 165k ENABLE1 dictionary keyword sweep across candidate periods!
+        let tbl = uncover.crypto_lang.build_bigram_table(lang.clone())
+        let l_low = uncover.util.to_lower_ascii(lang.clone())
+        let use_tri = l_low == "en" || l_low == "english" || l_low.is_empty()
+        let want_len: Vec<bool> = []
+        for _ in 0..32u64 { want_len.push(false) }
+        for per in cand_periods { if per < 32 { want_len[per] = true } }
+        if uncover.util.locate_wordlist() is .Some(wp) {
+            if uncover.util.read_bytes_opt(wp) is .Some(wraw) {
+                let wv = wraw.view_of()
+                let wb = if wv.len >= 2 && wv[0] == 31u8 && wv[1] == 139u8 {
+                    (try std.compress.gzip.decompress(wv, 16777216)).ok() ?? []
+                } else { wraw }
+                let wtxt = (try std.text.from_utf8(wb)).ok() ?? ""
+                for ln in wtxt.lines() {
+                    let w = ln.trim()
+                    let wl = w.len()
+                    if wl >= 2 && wl < 32 && want_len[wl] {
+                        let kvec: Vec<u8> = []
+                        let valid = true
+                        for ci in 0..wl {
+                            let c = w.byte(ci)
+                            if c >= 'a' && c <= 'z' {
+                                kvec.push(inv[(c - 'a').to_u64()])
+                            } else if c >= 'A' && c <= 'Z' {
+                                kvec.push(inv[(c - 'A').to_u64()])
+                            } else { valid = false; break }
+                        }
+                        if !valid { continue }
+                        for m in modes_to_try {
+                            let pt_c = decrypt_poly_vec(ct.clone(), kvec.clone(), m, fwd.clone(), inv.clone())
+                            let sc = (uncover.crypto_lang.score_bigram_raw(pt_c.clone(), tbl.clone(), use_tri).to_f64() / 100.0) / (pt_c.len() - 1).to_f64()
+                            if sc > best_sc {
+                                best_sc = sc
+                                best_per = wl
+                                best_mode = m
+                                best_key = kvec.clone()
+                                best_pt = pt_c
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for per in cand_periods {
+            for m in modes_to_try {
+                let (k, pt, sc) = solve_poly_fixed(ct.clone(), per, m, fwd.clone(), inv.clone(), lang.clone())
+                if sc > best_sc {
+                    best_sc = sc
+                    best_per = per
+                    best_mode = m
+                    best_key = k
+                    best_pt = pt
+                }
+            }
+        }
+    }
+
+    // Matched shuffled-null control at the winning period & mode
+    let rng = uncover.util.Rng.from_seed(seed)
+    let shuf = ct.clone()
+    let si = shuf.len() - 1
+    while si > 0 {
+        let j = rng.next_bound(si + 1)
+        let tmp = shuf[si]
+        shuf[si] = shuf[j]
+        shuf[j] = tmp
+        si -= 1
+    }
+    let (_, _, null_sc) = solve_poly_fixed(shuf, best_per, best_mode, fwd.clone(), inv.clone(), lang.clone())
+
+    let key_letters: Vec<u8> = []
+    for ki in best_key { key_letters.push(fwd[ki.to_u64()]) }
+    let key_str = uncover.crypto_lang.alpha_to_str(key_letters)
+    let pt_str = uncover.crypto_lang.alpha_to_str(best_pt.clone())
+    let pt_ic = uncover.crypto_lang.compute_ic(best_pt)
+    let mode_name = if best_mode == 0 { "vigenere" } else if best_mode == 1 { "beaufort" } else { "variant_beaufort" }
+    let verdict = if best_sc > null_sc + 0.70 && best_sc > -5.50 {
+        "POLYALPHABETIC_CANDIDATE_RECOVERED"
+    } else if best_sc > null_sc + 0.35 {
+        "WEAK_SIGNAL_NEEDS_VERIFY"
+    } else {
+        "INDISTINGUISHABLE_FROM_SHUFFLED_NULL"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"mode\":")
+    uncover.util.push_json_str(mut b, mode_name)
+    b.push_str(",\"alphabet\":")
+    uncover.util.push_json_str(mut b, alph_spec)
+    b.push_str(",\"lang\":")
+    uncover.util.push_json_str(mut b, lang)
+    b.push_str(",\"period\":")
+    b.push_u64(best_per)
+    b.push_str(",\"recovered_key\":")
+    uncover.util.push_json_str(mut b, key_str)
+    b.push_str(",\"observed_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_sc, 4))
+    b.push_str(",\"shuffled_null_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(null_sc, 4))
+    b.push_str(",\"recovered_plaintext_ic\":")
+    b.push_str(uncover.util.fmt_f64(pt_ic, 5))
+    b.push_str(",\"plaintext\":")
+    uncover.util.push_json_str(mut b, pt_str)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher poly-solve", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M26: Exact Arbitrary-26! Union-Find Crib & Key Eliminator
+// Proves algebraic impossibility across ALL 4x10^26 substitution alphabets!
+// ============================================================================
+priv fn dsu_find(mut parent: Vec<u64>, mut diff: Vec<u64>, x: u64) -> (u64, u64) {
+    // Returns (root, offset) such that K[x] = (K[root] + offset) mod 26
+    let cur = x
+    let acc: u64 = 0
+    while parent[cur] != cur {
+        acc = (acc + diff[cur]) % 26
+        cur = parent[cur]
+    }
+    (cur, acc)
+}
+
+priv fn check_quag_exact_period(
+    ct_idx: Vec<u8>,
+    cribs: Vec<(u64, u8)>,
+    period: u64,
+    is_q2: bool,
+    slope: u64,
+) -> (bool, u64, u64, f64) {
+    // Returns (feasible, free_components, injective_survivors, max_covered_ic)
+    // Q1: (C_i + slope*i) mod 26 = (f(P_i) + K[i%P]) mod 26 -> same P_i gives K[i%P] - K[j%P] = (C_i - C_j) mod 26
+    // Q2: (P_i - slope*i) mod 26 = (g(C_i) - K[i%P]) mod 26 -> same C_i gives K[i%P] - K[j%P] = (P_j - P_i) mod 26
+    let n = ct_idx.len()
+    let parent: Vec<u64> = []
+    let diff: Vec<u64> = []
+    let active_r: Vec<bool> = []
+    for r in 0..period {
+        parent.push(r)
+        diff.push(0u64)
+        active_r.push(false)
+    }
+
+    // Group crib positions by shared letter (P_i for Q1, C_i for Q2)
+    let groups: Vec<Vec<(u64, u64)>> = []
+    for _ in 0..26u64 { groups.push([]) }
+    for pair in cribs {
+        let pos = pair.0
+        let pt = pair.1.to_u64()
+        if pos >= n { continue }
+        let c_eff = (ct_idx[pos].to_u64() + slope * pos) % 26
+        active_r[pos % period] = true
+        if !is_q2 {
+            groups[pt].push((pos, c_eff))
+        } else {
+            groups[c_eff].push((pos, pt))
+        }
+    }
+
+    let ok = true
+    for sym in 0..26u64 {
+        let g = groups[sym]
+        if g.len() < 2 { continue }
+        let p0 = g[0].0
+        let v0 = g[0].1
+        let r0 = p0 % period
+        for k in 1..g.len() {
+            let pk = g[k].0
+            let vk = g[k].1
+            let rk = pk % period
+            // Constraint: K[rk] - K[r0] == delta (mod 26)
+            // For Q1: K[rk] - K[r0] = (C_k - C_0) mod 26
+            // For Q2: K[rk] - K[r0] = (P_0 - P_k) mod 26
+            let delta = if !is_q2 { (vk + 26 - v0) % 26 } else { (v0 + 26 - vk) % 26 }
+            let (ra, da) = dsu_find(mut parent, mut diff, r0)
+            let (rb, db) = dsu_find(mut parent, mut diff, rk)
+            if ra == rb {
+                if (db + 26 - da) % 26 != delta {
+                    ok = false
+                    break
+                }
+            } else {
+                // Attach rb under ra so K[rb] = K[ra] + (da + delta - db)
+                parent[rb] = ra
+                diff[rb] = (da + delta + 26 - db) % 26
+            }
+        }
+        if !ok { break }
+    }
+    if !ok { return (false, 0, 0, 0.0) }
+
+    // Count active components among crib-covered residues
+    let roots: Vec<u64> = []
+    let root_of: Vec<u64> = []
+    let off_of: Vec<u64> = []
+    for r in 0..period {
+        let (rt, off) = dsu_find(mut parent, mut diff, r)
+        root_of.push(rt)
+        off_of.push(off)
+        if active_r[r] {
+            let found = false
+            for ex in roots { if ex == rt { found = true; break } }
+            if !found { roots.push(rt) }
+        }
+    }
+    if roots.is_empty() { return (true, 0, 0, 0.0) }
+    let n_free = roots.len() - 1
+
+    // If n_free <= 3 (26^n_free <= 17,576), exhaustively check injectivity & max covered IC!
+    if n_free <= 3 {
+        let total: u64 = 1
+        for _ in 0..n_free { total = total * 26 }
+        let cov_pos: Vec<u64> = []
+        for i in 0..n { if active_r[i % period] { cov_pos.push(i) } }
+        let inj_cnt: u64 = 0
+        let max_ic: f64 = 0.0
+        let comp_val: Vec<u64> = []
+        for _ in 0..period { comp_val.push(0u64) }
+        let key_arr: Vec<u64> = []
+        for _ in 0..period { key_arr.push(0u64) }
+
+        for code in 0..total {
+            let tmp = code
+            comp_val[roots[0]] = 0
+            for k in 0..n_free {
+                comp_val[roots[k + 1]] = tmp % 26
+                tmp = tmp / 26
+            }
+            for r in 0..period {
+                key_arr[r] = (comp_val[root_of[r]] + off_of[r]) % 26
+            }
+            // Check injectivity of f(P) = (C - K) or g(C) = (P + K) on cribs
+            let fm: Vec<i64> = []
+            let used: Vec<bool> = []
+            for _ in 0..26u64 { fm.push(-1i64); used.push(false) }
+            let inj = true
+            for pair in cribs {
+                let pos = pair.0
+                if pos >= n { continue }
+                let pt = pair.1.to_u64()
+                let c_eff = (ct_idx[pos].to_u64() + slope * pos) % 26
+                let dom = if !is_q2 { pt } else { c_eff }
+                let fv = if !is_q2 { (c_eff + 26 - key_arr[pos % period]) % 26 } else { (pt + key_arr[pos % period]) % 26 }
+                if fm[dom] == -1i64 {
+                    if used[fv] { inj = false; break }
+                    fm[dom] = fv.to_i64()
+                    used[fv] = true
+                } else if fm[dom] != fv.to_i64() {
+                    inj = false
+                    break
+                }
+            }
+            if !inj { continue }
+            inj_cnt += 1
+            if !is_q2 && cov_pos.len() >= 2 {
+                // Q1 recovers f(P_i) = (C_i - K[i%P]) mod 26 on all covered positions -> IC invariant under any 26! bijection f!
+                let dec: Vec<u8> = []
+                for pos in cov_pos {
+                    let c_eff = (ct_idx[pos].to_u64() + slope * pos) % 26
+                    dec.push(((c_eff + 26 - key_arr[pos % period]) % 26).to_u8())
+                }
+                let ic = uncover.crypto_lang.compute_ic(dec)
+                if ic > max_ic { max_ic = ic }
+            }
+        }
+        return (inj_cnt > 0, n_free, inj_cnt, max_ic)
+    }
+
+    (true, n_free, 0, 0.0)
+}
+
+pub fn cmd_quagmire_elim(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let cribs_spec = p.get_or("--cribs", "")
+    let alph_spec = p.get_or("--alphabet", p.get_or("--outer", "AZ"))
+    let max_p = uncover.util.parse_u64_or(p.get_or("--max-period", "25"), 25)
+    let slope = uncover.util.parse_u64_or(p.get_or("--slope", "0"), 0) % 26
+
+    let ct_raw = uncover.crypto_lang.extract_alpha(raw)
+    let cribs_raw = uncover.crypto_lang.parse_cribs(cribs_spec)
+    if ct_raw.len() < 12 || cribs_raw.len() < 4 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher quagmire-elim", "invalid_arguments", "user_input", true,
+            "Provide ciphertext (len>=12) and --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\".",
+            "Run `uncover schema decipher quagmire-elim`.")
+    }
+    let (_, inv) = uncover.crypto_lang.build_keyed_alphabet(alph_spec.clone())
+    let ct_idx: Vec<u8> = []
+    for c in ct_raw { ct_idx.push(inv[c.to_u64()]) }
+    let cribs_idx: Vec<(u64, u8)> = []
+    for pair in cribs_raw { cribs_idx.push((pair.0, inv[pair.1.to_u64()])) }
+
+    let vig_open: Vec<u64> = []
+    let beau_open: Vec<u64> = []
+    let varb_open: Vec<u64> = []
+    let q1_impossible: Vec<u64> = []
+    let q1_open: Vec<str> = []
+    let q2_impossible: Vec<u64> = []
+    let q2_open: Vec<str> = []
+
+    for per in 1..(max_p + 1) {
+        // Standard Vig, Beau, VarBeau over outer alphabet
+        let ok_v = true
+        let ok_b = true
+        let ok_vb = true
+        let kv: Vec<i64> = []
+        let kb: Vec<i64> = []
+        let kvb: Vec<i64> = []
+        for _ in 0..per { kv.push(-1i64); kb.push(-1i64); kvb.push(-1i64) }
+        for pair in cribs_idx {
+            let pos = pair.0
+            if pos >= ct_idx.len() { continue }
+            let c_eff = (ct_idx[pos].to_u64() + slope * pos) % 26
+            let pt = pair.1.to_u64()
+            let r = pos % per
+            let dv = ((c_eff + 26 - pt) % 26).to_i64()
+            let db = ((c_eff + pt) % 26).to_i64()
+            let dvb = ((pt + 26 - c_eff) % 26).to_i64()
+            if kv[r] == -1i64 { kv[r] = dv } else if kv[r] != dv { ok_v = false }
+            if kb[r] == -1i64 { kb[r] = db } else if kb[r] != db { ok_b = false }
+            if kvb[r] == -1i64 { kvb[r] = dvb } else if kvb[r] != dvb { ok_vb = false }
+        }
+        if ok_v { vig_open.push(per) }
+        if ok_b { beau_open.push(per) }
+        if ok_vb { varb_open.push(per) }
+
+        if per >= 2 {
+            let (q1_ok, q1_free, q1_inj, q1_ic) = check_quag_exact_period(ct_idx.clone(), cribs_idx.clone(), per, false, slope)
+            if !q1_ok {
+                q1_impossible.push(per)
+            } else if q1_free <= 3 {
+                let ic_s = uncover.util.fmt_f64(q1_ic, 5)
+                q1_open.push("P=${per}(free=${q1_free},inj=${q1_inj},max_ic=${ic_s})")
+            } else {
+                q1_open.push("P=${per}(free=${q1_free},underconstrained)")
+            }
+
+            let (q2_ok, q2_free, q2_inj, _) = check_quag_exact_period(ct_idx.clone(), cribs_idx.clone(), per, true, slope)
+            if !q2_ok {
+                q2_impossible.push(per)
+            } else if q2_free <= 3 {
+                q2_open.push("P=${per}(free=${q2_free},inj=${q2_inj})")
+            } else {
+                q2_open.push("P=${per}(free=${q2_free},underconstrained)")
+            }
+        }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"EXACT_ALGEBRAIC_ELIMINATION_COMPLETE\",\"outer_alphabet\":")
+    uncover.util.push_json_str(mut b, alph_spec)
+    b.push_str(",\"linear_slope\":")
+    b.push_u64(slope)
+    b.push_str(",\"max_period\":")
+    b.push_u64(max_p)
+    b.push_str(",\"standard_vigenere_open_periods\":")
+    b.push_str(json_u64_arr(vig_open))
+    b.push_str(",\"standard_beaufort_open_periods\":")
+    b.push_str(json_u64_arr(beau_open))
+    b.push_str(",\"standard_varbeau_open_periods\":")
+    b.push_str(json_u64_arr(varb_open))
+    b.push_str(",\"quagmire1_arbitrary_26fact_impossible_periods\":")
+    b.push_str(json_u64_arr(q1_impossible))
+    b.push_str(",\"quagmire1_arbitrary_26fact_open_periods\":")
+    b.push_str(uncover.util.json_str_array(q1_open))
+    b.push_str(",\"quagmire2_arbitrary_26fact_impossible_periods\":")
+    b.push_str(json_u64_arr(q2_impossible))
+    b.push_str(",\"quagmire2_arbitrary_26fact_open_periods\":")
+    b.push_str(uncover.util.json_str_array(q2_open))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher quagmire-elim", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+priv fn json_u64_arr(xs: Vec<u64>) -> str {
+    let ab = std.bytes.Bytes.new()
+    ab.push_byte('[')
+    for i in 0..xs.len() {
+        if i > 0 { ab.push_byte(',') }
+        ab.push_u64(xs[i])
+    }
+    ab.push_byte(']')
+    ab.to_str() ?? "[]"
+}
+
+// ============================================================================
+// M27: Indicator-Invariant (ALL d=0..25) CTAK & PTAK Eliminator + Solver
+// ============================================================================
+priv fn autokey_table_val(p_idx: u64, k_idx: u64, mode: u64, d: u64) -> u64 {
+    // 4 tableaux with arbitrary indicator alignment d in 0..25:
+    // 0: Vig (P + K - d), 1: Beau (K - P + d), 2: VarBeau (P - K + d), 3: RevBeau (d - P - K)
+    if mode == 0 {
+        (p_idx + k_idx + 26 - d) % 26
+    } else if mode == 1 {
+        (k_idx + d + 26 - p_idx) % 26
+    } else if mode == 2 {
+        (p_idx + d + 26 - k_idx) % 26
+    } else {
+        (d + 52 - p_idx - k_idx) % 26
+    }
+}
+
+priv fn autokey_inv_pt(c_idx: u64, k_idx: u64, mode: u64, d: u64) -> u64 {
+    if mode == 0 {
+        (c_idx + d + 26 - k_idx) % 26
+    } else if mode == 1 {
+        (k_idx + d + 26 - c_idx) % 26
+    } else if mode == 2 {
+        (c_idx + k_idx + 26 - d) % 26
+    } else {
+        (d + 52 - c_idx - k_idx) % 26
+    }
+}
+
+pub fn cmd_autokey_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let cribs_spec = p.get_or("--cribs", "")
+    let alph_spec = p.get_or("--alphabet", "AZ")
+    let max_lag = uncover.util.parse_u64_or(p.get_or("--max-lag", "24"), 24)
+    let max_err = uncover.util.parse_u64_or(p.get_or("--max-errors", "0"), 0)
+
+    let ct_raw = uncover.crypto_lang.extract_alpha(raw)
+    let n = ct_raw.len()
+    if n < 16 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher autokey-scan", "too_short", "user_input", true,
+            "Need at least 16 alphabetic characters.", "Run `uncover schema decipher autokey-scan`.")
+    }
+    let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet(alph_spec.clone())
+    let ct_idx: Vec<u8> = []
+    for c in ct_raw { ct_idx.push(inv[c.to_u64()]) }
+
+    let cribs_raw = uncover.crypto_lang.parse_cribs(cribs_spec)
+    let pt_crib: Vec<i64> = []
+    for _ in 0..n { pt_crib.push(-1i64) }
+    for pair in cribs_raw {
+        if pair.0 < n { pt_crib[pair.0] = inv[pair.1.to_u64()].to_i64() }
+    }
+
+    let tbl = uncover.crypto_lang.en_bigram_table()
+    let ctak_tested: u64 = 0
+    let ctak_hits: Vec<str> = []
+    let ptak_tested: u64 = 0
+    let ptak_hits: Vec<str> = []
+    let best_blind_sc: f64 = -99.0
+    let best_blind_desc: str = ""
+    let best_blind_pt: str = ""
+
+    let mode_names: Vec<str> = ["vig", "beau", "varbeau", "revbeau"]
+
+    if !cribs_raw.is_empty() {
+        // 1. Exhaustive Indicator-Invariant (ALL d = 0..25) CTAK scan (L = 1..max_lag)
+        for lag in 1..(max_lag + 1) {
+            if lag >= n { break }
+            for mode in 0..4u64 {
+                for d in 0..26u64 {
+                    ctak_tested += 1
+                    let checked: u64 = 0
+                    let errs: u64 = 0
+                    for i in lag..n {
+                        if pt_crib[i] >= 0i64 {
+                            checked += 1
+                            let exp_c = autokey_table_val(pt_crib[i].to_u64(), ct_idx[i - lag].to_u64(), mode, d)
+                            if exp_c != ct_idx[i].to_u64() {
+                                errs += 1
+                                if errs > max_err { break }
+                            }
+                        }
+                    }
+                    if checked >= 4 && errs <= max_err {
+                        // Decrypt positions lag..n cleanly
+                        let dec: Vec<u8> = []
+                        for i in lag..n {
+                            let pi = autokey_inv_pt(ct_idx[i].to_u64(), ct_idx[i - lag].to_u64(), mode, d)
+                            dec.push(fwd[pi])
+                        }
+                        let sc = (uncover.crypto_lang.score_bigram_raw(dec.clone(), tbl.clone(), true).to_f64() / 100.0) / (dec.len() - 1).to_f64()
+                        let sc_s = uncover.util.fmt_f64(sc, 3)
+                        if ctak_hits.len() < 12 {
+                            ctak_hits.push("CTAK L=${lag} mode=${mode_names[mode]} d=${d} err=${errs}/${checked} bg=${sc_s} pt_tail=${uncover.crypto_lang.alpha_to_str(dec)}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Exhaustive Indicator-Invariant (ALL d = 0..25) PTAK scan (L = 1..max_lag)
+        for lag in 1..(max_lag + 1) {
+            if lag >= n { break }
+            for mode in 0..4u64 {
+                for d in 0..26u64 {
+                    ptak_tested += 1
+                    let checked: u64 = 0
+                    let errs: u64 = 0
+                    for i in lag..n {
+                        if pt_crib[i] >= 0i64 && pt_crib[i - lag] >= 0i64 {
+                            checked += 1
+                            let exp_c = autokey_table_val(pt_crib[i].to_u64(), pt_crib[i - lag].to_u64(), mode, d)
+                            if exp_c != ct_idx[i].to_u64() {
+                                errs += 1
+                                if errs > max_err { break }
+                            }
+                        }
+                    }
+                    if checked >= 4 && errs <= max_err {
+                        if ptak_hits.len() < 12 {
+                            ptak_hits.push("PTAK L=${lag} mode=${mode_names[mode]} d=${d} err=${errs}/${checked}")
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Blind CTAK solver: for every lag L=1..max_lag and mode=0..3 and d=0..25,
+        // C[lag..n] immediately decrypts to P[lag..n] without knowing the primer!
+        for lag in 1..(max_lag + 1) {
+            if lag + 12 >= n { break }
+            for mode in 0..4u64 {
+                for d in 0..26u64 {
+                    ctak_tested += 1
+                    let dec: Vec<u8> = []
+                    for i in lag..n {
+                        let pi = autokey_inv_pt(ct_idx[i].to_u64(), ct_idx[i - lag].to_u64(), mode, d)
+                        dec.push(fwd[pi])
+                    }
+                    let sc = (uncover.crypto_lang.score_bigram_raw(dec.clone(), tbl.clone(), true).to_f64() / 100.0) / (dec.len() - 1).to_f64()
+                    if sc > best_blind_sc {
+                        best_blind_sc = sc
+                        best_blind_desc = "CTAK L=${lag} mode=${mode_names[mode]} d=${d}"
+                        best_blind_pt = uncover.crypto_lang.alpha_to_str(dec)
+                    }
+                }
+            }
+        }
+    }
+
+    let verdict = if !cribs_raw.is_empty() {
+        if ctak_hits.is_empty() && ptak_hits.is_empty() {
+            "ELIMINATED_ALL_INDICATOR_ALIGNMENTS_CTAK_PTAK"
+        } else {
+            "AUTOKEY_CRIB_MATCH_FOUND"
+        }
+    } else {
+        if best_blind_sc > -5.35 { "BLIND_CTAK_CANDIDATE_FOUND" } else { "NO_BLIND_CTAK_SIGNAL" }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"alphabet\":")
+    uncover.util.push_json_str(mut b, alph_spec)
+    b.push_str(",\"max_lag\":")
+    b.push_u64(max_lag)
+    b.push_str(",\"ctak_configs_tested\":")
+    b.push_u64(ctak_tested)
+    b.push_str(",\"ptak_configs_tested\":")
+    b.push_u64(ptak_tested)
+    b.push_str(",\"ctak_hits\":")
+    b.push_str(uncover.util.json_str_array(ctak_hits))
+    b.push_str(",\"ptak_hits\":")
+    b.push_str(uncover.util.json_str_array(ptak_hits))
+    if cribs_raw.is_empty() {
+        b.push_str(",\"best_blind_ctak\":{\"config\":")
+        uncover.util.push_json_str(mut b, best_blind_desc)
+        b.push_str(",\"bigram_per_char\":")
+        b.push_str(uncover.util.fmt_f64(best_blind_sc, 4))
+        b.push_str(",\"decrypted_tail\":")
+        uncover.util.push_json_str(mut b, best_blind_pt)
+        b.push_byte('}')
+    }
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher autokey-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M30: Multi-Message Key-Reuse ("In-Depth") Detector & Drag Solver (VENONA/Lorenz)
+// ============================================================================
+pub fn cmd_depth_attack(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let c1_raw = p.get_or("--c1", "")
+    let c2_raw = p.get_or("--c2", "")
+    let inp = p.get_or("--input", "")
+    if (c1_raw.is_empty() || c2_raw.is_empty()) && !inp.is_empty() {
+        let txt = uncover.util.read_text_or(inp, "")
+        let lines: Vec<str> = []
+        for ln in txt.lines() {
+            let t = ln.trim()
+            if !t.is_empty() { lines.push(t.clone()) }
+        }
+        if lines.len() >= 2 {
+            if c1_raw.is_empty() { c1_raw = lines[0].clone() }
+            if c2_raw.is_empty() { c2_raw = lines[1].clone() }
+        }
+    }
+    let c1 = uncover.crypto_lang.extract_alpha(c1_raw)
+    let c2 = uncover.crypto_lang.extract_alpha(c2_raw)
+    if c1.len() < 12 || c2.len() < 12 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher depth-attack", "invalid_arguments", "user_input", true,
+            "Provide two ciphertexts via --c1 ... --c2 ... (or a 2-line --input file).",
+            "Run `uncover schema decipher depth-attack`.")
+    }
+    let max_shift = uncover.util.parse_u64_or(p.get_or("--max-shift", "20"), 20)
+    let crib_raw = p.get_or("--crib", "")
+    let crib = uncover.crypto_lang.extract_alpha(crib_raw)
+
+    // 1. Kappa coincidence scan across relative shifts (-max_shift..+max_shift)
+    let best_shift: i64 = 0
+    let best_kappa: f64 = -1.0
+    let best_overlap: u64 = 0
+    let best_matches: u64 = 0
+    let best_z: f64 = -99.0
+
+    let ms_i = max_shift.to_i64()
+    let sh = -ms_i
+    while sh <= ms_i {
+        let i1: u64 = if sh < 0 { (-sh).to_u64() } else { 0u64 }
+        let i2: u64 = if sh > 0 { sh.to_u64() } else { 0u64 }
+        let ov: u64 = 0
+        let mt: u64 = 0
+        while i1 + ov < c1.len() && i2 + ov < c2.len() {
+            if c1[i1 + ov] == c2[i2 + ov] { mt += 1 }
+            ov += 1
+        }
+        if ov >= 12 {
+            let kap = mt.to_f64() / ov.to_f64()
+            let p0 = 1.0 / 26.0
+            let sd = std.f64.sqrt(p0 * (1.0 - p0) / ov.to_f64())
+            let z = (kap - p0) / sd
+            if z > best_z {
+                best_z = z
+                best_kappa = kap
+                best_shift = sh
+                best_overlap = ov
+                best_matches = mt
+            }
+        }
+        sh += 1
+    }
+
+    // 2. Compute difference stream D_i = (C1 - C2) mod 26 at best_shift (which equals P1 - P2 mod 26 when key is reused!)
+    let s1: u64 = if best_shift < 0 { (-best_shift).to_u64() } else { 0u64 }
+    let s2: u64 = if best_shift > 0 { best_shift.to_u64() } else { 0u64 }
+    let diff_stream: Vec<u8> = []
+    let k_ov: u64 = 0
+    while s1 + k_ov < c1.len() && s2 + k_ov < c2.len() {
+        let d = (c1[s1 + k_ov].to_u64() + 26 - c2[s2 + k_ov].to_u64()) % 26
+        diff_stream.push(d.to_u8())
+        k_ov += 1
+    }
+
+    // 3. Optional crib-dragging in depth: guess P1[pos..pos+L] = crib => P2[pos..pos+L] = (P1 - diff) mod 26!
+    let best_drag_pos: u64 = 0
+    let best_drag_sc: f64 = -99.0
+    let best_drag_p2: str = ""
+    let tbl = uncover.crypto_lang.en_bigram_table()
+    if crib.len() >= 3 && diff_stream.len() >= crib.len() {
+        for pos in 0..(diff_stream.len() - crib.len() + 1) {
+            let p2: Vec<u8> = []
+            for j in 0..crib.len() {
+                let v = (crib[j].to_u64() + 26 - diff_stream[pos + j].to_u64()) % 26
+                p2.push(v.to_u8())
+            }
+            let sc = (uncover.crypto_lang.score_bigram_raw(p2.clone(), tbl.clone(), true).to_f64() / 100.0) / (crib.len() - 1).to_f64()
+            if sc > best_drag_sc {
+                best_drag_sc = sc
+                best_drag_pos = pos
+                best_drag_p2 = uncover.crypto_lang.alpha_to_str(p2)
+            }
+        }
+    }
+
+    let verdict = if best_z >= 2.5 && best_kappa >= 0.055 {
+        "KEY_REUSE_IN_DEPTH_DETECTED"
+    } else if best_z >= 1.8 {
+        "POSSIBLE_DEPTH_ALIGNMENT_VERIFY_WITH_CRIB"
+    } else {
+        "NO_DEPTH_KEY_REUSE_DETECTED"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"c1_len\":")
+    b.push_u64(c1.len())
+    b.push_str(",\"c2_len\":")
+    b.push_u64(c2.len())
+    b.push_str(",\"best_relative_shift\":")
+    b.push_i64(best_shift)
+    b.push_str(",\"overlap_chars\":")
+    b.push_u64(best_overlap)
+    b.push_str(",\"coincidences\":")
+    b.push_u64(best_matches)
+    b.push_str(",\"kappa_rate\":")
+    b.push_str(uncover.util.fmt_f64(best_kappa, 5))
+    b.push_str(",\"kappa_z_vs_random\":")
+    b.push_str(uncover.util.fmt_f64(best_z, 3))
+    b.push_str(",\"difference_stream_mod26\":")
+    uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(diff_stream))
+    if crib.len() >= 3 {
+        b.push_str(",\"depth_crib_drag\":{\"crib_on_m1\":")
+        uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(crib))
+        b.push_str(",\"best_offset\":")
+        b.push_u64(best_drag_pos)
+        b.push_str(",\"implied_m2_plaintext\":")
+        uncover.util.push_json_str(mut b, best_drag_p2)
+        b.push_str(",\"m2_bigram_per_char\":")
+        b.push_str(uncover.util.fmt_f64(best_drag_sc, 4))
+        b.push_byte('}')
+    }
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher depth-attack", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

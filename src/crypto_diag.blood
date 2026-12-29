@@ -1,0 +1,835 @@
+namespace uncover.crypto_diag
+
+// Historical Cryptanalysis Diagnostics & Structural Fingerprinting (v5.0.0):
+//   M23: classify       — Automated Cipher-Type Fingerprinter (Mono/Homophonic/Poly/Transp/Playfair/ADFGVX/Enigma/OTP)
+//   M24: kasiski        — Friedman Periodic IC, Kasiski GCD & Lorenz Delta-Stream Period Finder
+//   M28: modular-tower  — Multi-Modulus & 2-Adic Collision Tower Scanner + Frozen-Crib Blind Holdout Certifier
+//   M29: crib-drag      — Universal Multi-Cipher Crib-Dragger, Enigma Fixed-Point Filter & Bombe Menu Loop Finder
+
+priv fn read_cipher_input(p: uncover.util.ParsedArgs) -> str needs { std.sys.Fs } {
+    let t = p.get_or("--text", "")
+    if !t.is_empty() { return t }
+    let ct = p.get_or("--ciphertext", "")
+    if !ct.is_empty() { return ct }
+    let inp = p.get_or("--input", "")
+    if !inp.is_empty() { return uncover.util.read_text_or(inp, "") }
+    ""
+}
+
+// ============================================================================
+// M23: Automated Cipher-Type Fingerprinter ("Cipher ID")
+// ============================================================================
+pub fn cmd_classify(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    if raw.trim().is_empty() {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher classify", "invalid_arguments", "user_input", true,
+            "Provide --text <cipher> or --input <file>.", "Run `uncover schema decipher classify`.")
+    }
+    let tok_mode = p.get_or("--token-mode", "auto")
+    let lang = p.get_or("--lang", "en")
+
+    let (ids, vocab) = uncover.crypto_lang.tokenize_symbols(raw.clone(), tok_mode.clone())
+    let n_tok = ids.len()
+    let v_uniq = vocab.len()
+    let alpha = uncover.crypto_lang.extract_alpha(raw.clone())
+    let n_alpha = alpha.len()
+
+    // Shannon entropy & IC over tokens
+    let freq: Vec<u64> = []
+    for _ in 0..v_uniq { freq.push(0u64) }
+    for id in ids { freq[id] += 1 }
+    let ic_tok: f64 = 0.0
+    let h1: f64 = 0.0
+    if n_tok > 1 {
+        let sp: f64 = 0.0
+        for c in freq {
+            let cf = c.to_f64()
+            sp += cf * (cf - 1.0)
+            if c > 0 {
+                let pr = cf / n_tok.to_f64()
+                h1 -= pr * std.f64.log2(pr)
+            }
+        }
+        ic_tok = sp / (n_tok.to_f64() * (n_tok - 1).to_f64())
+    }
+
+    // Check token-class composition (numeric, ADFGVX, Polybius 5x5)
+    let all_digits = true
+    let all_adfgvx = true
+    let has_j = false
+    for sym in vocab {
+        let is_d = !sym.is_empty()
+        for k in 0..sym.len() {
+            let c = sym.byte(k)
+            if !(c >= '0' && c <= '9') { is_d = false }
+        }
+        if !is_d { all_digits = false }
+        let su = uncover.util.to_upper_ascii(sym)
+        if su.len() == 1 {
+            let c = su.byte(0)
+            if !(c == 'A' || c == 'D' || c == 'F' || c == 'G' || c == 'V' || c == 'X') {
+                all_adfgvx = false
+            }
+            if c == 'J' { has_j = true }
+        } else {
+            all_adfgvx = false
+        }
+    }
+
+    // Double-letter rate & Playfair even-pair no-double check
+    let doubles: u64 = 0
+    let even_pair_doubles: u64 = 0
+    if n_tok >= 2 {
+        for i in 0..(n_tok - 1) {
+            if ids[i] == ids[i + 1] {
+                doubles += 1
+                if i % 2 == 0 { even_pair_doubles += 1 }
+            }
+        }
+    }
+    let double_rate = if n_tok > 1 { doubles.to_f64() / (n_tok - 1).to_f64() } else { 0.0 }
+    let playfair_compatible = (n_alpha >= 20) && (n_alpha % 2 == 0) && (v_uniq <= 25) && !has_j && (even_pair_doubles == 0)
+
+    // Friedman periodic IC max across P = 1..24 (on alpha if mostly alpha, else token IDs)
+    let best_p: u64 = 1
+    let best_p_ic: f64 = ic_tok
+    let max_p: u64 = if n_tok / 4 < 24 { n_tok / 4 } else { 24 }
+    if max_p >= 2 {
+        for per in 2..(max_p + 1) {
+            let sum_ic: f64 = 0.0
+            let valid_cols: u64 = 0
+            for r in 0..per {
+                let col_freq: Map<u64, u64> = Map.new()
+                let col_n: u64 = 0
+                let idx = r
+                while idx < n_tok {
+                    let s = ids[idx]
+                    col_freq.insert(s, (col_freq.lookup(s) ?? 0u64) + 1)
+                    col_n += 1
+                    idx += per
+                }
+                if col_n >= 2 {
+                    let sp: f64 = 0.0
+                    for k in col_freq.keys_view() {
+                        let cf = (col_freq.lookup(k) ?? 0u64).to_f64()
+                        sp += cf * (cf - 1.0)
+                    }
+                    sum_ic += sp / (col_n.to_f64() * (col_n - 1).to_f64())
+                    valid_cols += 1
+                }
+            }
+            if valid_cols > 0 {
+                let avg_ic = sum_ic / valid_cols.to_f64()
+                if avg_ic > best_p_ic + 0.002 {
+                    best_p_ic = avg_ic
+                    best_p = per
+                }
+            }
+        }
+    }
+
+    // English unigram chi-square & bigram score on alpha stream (distinguishes pure transposition from substitution!)
+    let chi2_eng = if n_alpha >= 10 { uncover.crypto_lang.chi2_unigram(alpha.clone(), lang.clone()) } else { 9999.0 }
+    let bg_score = if n_alpha >= 10 { uncover.crypto_lang.score_text_per_char(alpha.clone(), lang.clone()) } else { -12.0 }
+    let chi2_per_char = if n_alpha > 0 { chi2_eng / n_alpha.to_f64() } else { 99.0 }
+
+    // Rank candidate cipher families based on forensic signatures
+    let candidates: Vec<(str, str, str)> = []
+    if all_adfgvx && n_tok >= 20 && n_tok % 2 == 0 {
+        candidates.push(("ADFGVX_FRACTIONATING_TRANSPOSITION", "HIGH", "uncover decipher book-scan --mode adfgvx"))
+    }
+    if all_digits && v_uniq > 26 {
+        candidates.push(("NUMERIC_CODEBOOK_OR_NOMENCLATOR_OR_BOOK_CIPHER", "HIGH", "uncover decipher book-scan --mode book (or homophonic-solve --token-mode space)"))
+    } else if all_digits && v_uniq <= 10 {
+        candidates.push(("STRADDLING_CHECKERBOARD_OR_POLYBIUS_DIGITS", "HIGH", "uncover decipher book-scan --mode checkerboard"))
+    }
+    if v_uniq > 28 && !all_digits {
+        candidates.push(("HOMOPHONIC_OR_NOMENCLATOR", "HIGH", "uncover decipher homophonic-solve --lang ${lang}"))
+        candidates.push(("COMPOUND_TRANSPOSITION_PLUS_HOMOPHONIC_Z340_STYLE", "MEDIUM", "uncover decipher transpose-scan --score homophonic"))
+    }
+    if n_alpha >= 20 && v_uniq <= 26 && !all_digits {
+        if bg_score >= -5.25 && ic_tok >= 0.056 && chi2_per_char < 0.70 {
+            candidates.push(("PLAINTEXT_OR_LIGHT_WORD_TRANSPOSITION", "HIGH", "Already near natural-language bigram profile"))
+        } else if ic_tok >= 0.056 && chi2_per_char < 0.90 {
+            candidates.push(("PURE_TRANSPOSITION_K3_COLUMNAR_ROUTE", "HIGH", "uncover decipher transpose-scan --families all"))
+        } else if ic_tok >= 0.055 {
+            candidates.push(("MONOALPHABETIC_SUBSTITUTION_OR_CAESAR", "HIGH", "uncover decipher calibrated-solve --restarts 24 --steps 3000"))
+        }
+        if best_p > 1 && best_p_ic >= 0.054 && (best_p_ic - ic_tok) >= 0.010 {
+            candidates.push(("PERIODIC_POLYALPHABETIC_VIGENERE_BEAUFORT_QUAGMIRE", "HIGH", "uncover decipher poly-solve --period ${best_p}"))
+        }
+        if playfair_compatible {
+            candidates.push(("PLAYFAIR_5X5_DIGRAPH", "MEDIUM", "uncover decipher crib-drag --mode all"))
+        }
+        if ic_tok < 0.048 && best_p_ic < 0.054 {
+            candidates.push(("AUTOKEY_RUNNING_KEY_ROTOR_COMPOUND_OR_OTP", "HIGH", "uncover decipher autokey-scan / modular-tower / crib-drag / depth-attack"))
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push(("UNDETERMINED_OR_SHORT_BELOW_UNICITY", "MEDIUM", "uncover gate cipher"))
+    }
+
+    let cb = std.bytes.Bytes.new()
+    cb.push_byte('[')
+    for i in 0..candidates.len() {
+        if i > 0 { cb.push_byte(',') }
+        cb.push_str("{\"family\":")
+        uncover.util.push_json_str(mut cb, candidates[i].0)
+        cb.push_str(",\"confidence\":")
+        uncover.util.push_json_str(mut cb, candidates[i].1)
+        cb.push_str(",\"recommended_command\":")
+        uncover.util.push_json_str(mut cb, candidates[i].2)
+        cb.push_byte('}')
+    }
+    cb.push_byte(']')
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"CIPHER_FINGERPRINT_COMPLETE\",\"top_family\":")
+    uncover.util.push_json_str(mut b, candidates[0].0)
+    b.push_str(",\"token_count\":")
+    b.push_u64(n_tok)
+    b.push_str(",\"unique_symbols\":")
+    b.push_u64(v_uniq)
+    b.push_str(",\"alpha_count\":")
+    b.push_u64(n_alpha)
+    b.push_str(",\"ic\":")
+    b.push_str(uncover.util.fmt_f64(ic_tok, 5))
+    b.push_str(",\"shannon_entropy_bits\":")
+    b.push_str(uncover.util.fmt_f64(h1, 4))
+    b.push_str(",\"peak_periodic_ic\":")
+    b.push_str(uncover.util.fmt_f64(best_p_ic, 5))
+    b.push_str(",\"peak_period\":")
+    b.push_u64(best_p)
+    b.push_str(",\"double_symbol_rate\":")
+    b.push_str(uncover.util.fmt_f64(double_rate, 4))
+    b.push_str(",\"playfair_even_no_double_compatible\":")
+    b.push_str(if playfair_compatible { "true" } else { "false" })
+    b.push_str(",\"all_digits\":")
+    b.push_str(if all_digits { "true" } else { "false" })
+    b.push_str(",\"all_adfgvx\":")
+    b.push_str(if all_adfgvx { "true" } else { "false" })
+    b.push_str(",\"alpha_chi2_per_char\":")
+    b.push_str(uncover.util.fmt_f64(chi2_per_char, 4))
+    b.push_str(",\"alpha_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(bg_score, 4))
+    b.push_str(",\"ranked_candidates\":")
+    b.push_bytes(cb.view_of())
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher classify", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M24: Friedman Periodic IC, Kasiski GCD & Lorenz Delta-Stream Period Finder
+// ============================================================================
+pub fn cmd_kasiski(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--delta"])
+    let raw = read_cipher_input(p)
+    let alpha = uncover.crypto_lang.extract_alpha(raw)
+    let n = alpha.len()
+    if n < 12 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher kasiski", "too_short", "user_input", true,
+            "Need at least 12 alphabetic characters for periodic analysis (got ${n}).", "Provide a longer ciphertext.")
+    }
+    let max_p_arg = uncover.util.parse_u64_or(p.get_or("--max-period", "25"), 25)
+    let max_p = if max_p_arg > n / 3 { n / 3 } else { max_p_arg }
+    if max_p < 2 { max_p = 2 }
+
+    // 1. Kasiski repeated 3-gram distance factor voting
+    let kas_votes: Vec<u64> = []
+    for _ in 0..(max_p + 1) { kas_votes.push(0u64) }
+    let rep_trigrams: u64 = 0
+    let seen_tri: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..(n - 2) {
+        let code = alpha[i].to_u64() * 676 + alpha[i + 1].to_u64() * 26 + alpha[i + 2].to_u64()
+        if seen_tri.lookup(code) is .Some(prev_pos) {
+            for pp in prev_pos {
+                let dist = i - pp
+                rep_trigrams += 1
+                for f in 2..(max_p + 1) {
+                    if dist % f == 0 { kas_votes[f] += 1 }
+                }
+            }
+            let updated = prev_pos.clone()
+            updated.push(i)
+            seen_tri.insert(code, updated)
+        } else {
+            seen_tri.insert(code, [i])
+        }
+    }
+
+    // 2. Friedman mean column IC & lag autocorrelation across P = 1..max_p
+    let base_ic = uncover.crypto_lang.compute_ic(alpha.clone())
+    let col_ics: Vec<f64> = []
+    let ac_rates: Vec<f64> = []
+    for _ in 0..(max_p + 1) {
+        col_ics.push(0.0)
+        ac_rates.push(0.0)
+    }
+    col_ics[1] = base_ic
+    let best_p: u64 = 1
+    let best_ic: f64 = base_ic
+    for per in 2..(max_p + 1) {
+        let sum_ic: f64 = 0.0
+        let vc: u64 = 0
+        for r in 0..per {
+            let col: Vec<u8> = []
+            let idx = r
+            while idx < n {
+                col.push(alpha[idx])
+                idx += per
+            }
+            if col.len() >= 2 {
+                sum_ic += uncover.crypto_lang.compute_ic(col)
+                vc += 1
+            }
+        }
+        let avg = if vc > 0 { sum_ic / vc.to_f64() } else { 0.0 }
+        col_ics[per] = avg
+        if avg > best_ic {
+            best_ic = avg
+            best_p = per
+        }
+        let hits: u64 = 0
+        for i in 0..(n - per) {
+            if alpha[i] == alpha[i + per] { hits += 1 }
+        }
+        ac_rates[per] = hits.to_f64() / (n - per).to_f64()
+    }
+
+    // 3. Lorenz / Tutte first-difference (delta) periodic IC: D_i = (C_{i+1} - C_i) mod 26
+    let delta_stream: Vec<u8> = []
+    for i in 0..(n - 1) {
+        let d = (alpha[i + 1].to_u64() + 26 - alpha[i].to_u64()) % 26
+        delta_stream.push(d.to_u8())
+    }
+    let best_delta_p: u64 = 1
+    let best_delta_ic: f64 = uncover.crypto_lang.compute_ic(delta_stream.clone())
+    for per in 2..(max_p + 1) {
+        if per >= delta_stream.len() / 2 { break }
+        let sum_ic: f64 = 0.0
+        let vc: u64 = 0
+        for r in 0..per {
+            let col: Vec<u8> = []
+            let idx = r
+            while idx < delta_stream.len() {
+                col.push(delta_stream[idx])
+                idx += per
+            }
+            if col.len() >= 2 {
+                sum_ic += uncover.crypto_lang.compute_ic(col)
+                vc += 1
+            }
+        }
+        let avg = if vc > 0 { sum_ic / vc.to_f64() } else { 0.0 }
+        if avg > best_delta_ic {
+            best_delta_ic = avg
+            best_delta_p = per
+        }
+    }
+
+    // Build top-5 periods sorted by Friedman IC
+    let used: Vec<bool> = []
+    for _ in 0..(max_p + 1) { used.push(false) }
+    let tb = std.bytes.Bytes.new()
+    tb.push_byte('[')
+    let added: u64 = 0
+    while added < 6 && added + 1 <= max_p {
+        let pick: u64 = 0
+        let pick_v: f64 = -1.0
+        for per in 2..(max_p + 1) {
+            if !used[per] && col_ics[per] > pick_v {
+                pick_v = col_ics[per]
+                pick = per
+            }
+        }
+        if pick == 0 { break }
+        used[pick] = true
+        if added > 0 { tb.push_byte(',') }
+        tb.push_str("{\"period\":")
+        tb.push_u64(pick)
+        tb.push_str(",\"friedman_col_ic\":")
+        tb.push_str(uncover.util.fmt_f64(col_ics[pick], 5))
+        tb.push_str(",\"autocorr_rate\":")
+        tb.push_str(uncover.util.fmt_f64(ac_rates[pick], 5))
+        tb.push_str(",\"kasiski_trigram_votes\":")
+        tb.push_u64(kas_votes[pick])
+        tb.push_byte('}')
+        added += 1
+    }
+    tb.push_byte(']')
+
+    let verdict = if best_ic >= 0.055 && best_p > 1 {
+        "STRONG_PERIODIC_SIGNAL"
+    } else if best_delta_ic >= 0.055 && best_delta_p > 1 {
+        "DELTA_STREAM_PERIODIC_SIGNAL"
+    } else {
+        "FLAT_NON_PERIODIC_SPECTRUM"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"length\":")
+    b.push_u64(n)
+    b.push_str(",\"base_ic\":")
+    b.push_str(uncover.util.fmt_f64(base_ic, 5))
+    b.push_str(",\"best_period\":")
+    b.push_u64(best_p)
+    b.push_str(",\"best_period_ic\":")
+    b.push_str(uncover.util.fmt_f64(best_ic, 5))
+    b.push_str(",\"lorenz_delta_best_period\":")
+    b.push_u64(best_delta_p)
+    b.push_str(",\"lorenz_delta_best_ic\":")
+    b.push_str(uncover.util.fmt_f64(best_delta_ic, 5))
+    b.push_str(",\"repeated_trigram_pairs\":")
+    b.push_u64(rep_trigrams)
+    b.push_str(",\"top_periods\":")
+    b.push_bytes(tb.view_of())
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher kasiski", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M28: Multi-Modulus & 2-Adic Collision Tower Scanner + Blind Holdout Certifier
+// Directly generalizes Kryptos K4 (C_i + 7i) mod 2^k & Bean/Patrick crib parity!
+// ============================================================================
+priv fn count_tower_hits(vals: Vec<u8>, crib_groups: Vec<Vec<u64>>, m: u64, b_slope: u64) -> u64 {
+    // Counts exact 11-DOF-style excess collisions: for each repeated plaintext letter group
+    // of size g, number of matching residues above distinct residue count = g - distinct_residues
+    let hits: u64 = 0
+    for grp in crib_groups {
+        let seen: Set<u64> = Set.new()
+        for pos in grp {
+            let res = (vals[pos].to_u64() + b_slope * pos) % m
+            let _ = seen.insert(res)
+        }
+        if grp.len() > seen.len() {
+            hits += grp.len() - seen.len()
+        }
+    }
+    hits
+}
+
+priv fn blind_holdout_corr(vals: Vec<u8>, is_crib: Vec<bool>, cribs: Vec<(u64, u8)>, m: u64, b_slope: u64) -> f64 {
+    let eng = uncover.crypto_lang.lang_unigrams("en")
+    // Count how many times each plaintext letter appears in cribs so each distinct crib letter
+    // contributes its English frequency split evenly across its crib occurrences (exact zero-free-param predictor!)
+    let pt_cnt: Vec<u64> = []
+    for _ in 0..26u64 { pt_cnt.push(0u64) }
+    for pair in cribs {
+        if pair.0 < vals.len() { pt_cnt[pair.1.to_u64()] += 1 }
+    }
+    let pred_h: Vec<f64> = []
+    let unseen_h: Vec<f64> = []
+    for _ in 0..m {
+        pred_h.push(0.0)
+        unseen_h.push(0.0)
+    }
+    for pair in cribs {
+        let pos = pair.0
+        let pt = pair.1.to_u64()
+        if pos < vals.len() && pt_cnt[pt] > 0 {
+            let res = (vals[pos].to_u64() + b_slope * pos) % m
+            pred_h[res] = pred_h[res] + (eng[pt] / pt_cnt[pt].to_f64())
+        }
+    }
+    for i in 0..vals.len() {
+        if !is_crib[i] {
+            let res = (vals[i].to_u64() + b_slope * i) % m
+            unseen_h[res] = unseen_h[res] + 1.0
+        }
+    }
+    uncover.crypto_lang.pearson_r(pred_h, unseen_h)
+}
+
+pub fn cmd_modular_tower(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let alph_spec = p.get_or("--alphabet", "AZ")
+    let cribs_spec = p.get_or("--cribs", "")
+    let draws = uncover.util.parse_u64_or(p.get_or("--draws", "2000"), 2000)
+    let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+    let max_m = uncover.util.parse_u64_or(p.get_or("--max-mod", "32"), 32)
+    if max_m < 16 { max_m = 16 }
+
+    let alpha_raw = uncover.crypto_lang.extract_alpha(raw.clone())
+    let n = alpha_raw.len()
+    if n < 20 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher modular-tower", "too_short", "user_input", true,
+            "Need at least 20 alphabetic characters (got ${n}).", "Provide a ciphertext and --cribs pos:TEXT,...")
+    }
+    let (_, inv_a) = uncover.crypto_lang.build_keyed_alphabet(alph_spec.clone())
+    let vals: Vec<u8> = []
+    for c in alpha_raw { vals.push(inv_a[c.to_u64()]) }
+
+    let cribs = uncover.crypto_lang.parse_cribs(cribs_spec)
+    if cribs.len() < 4 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher modular-tower", "missing_cribs", "user_input", true,
+            "Provide at least 4 crib positions via --cribs (e.g. 21:EASTNORTHEAST,63:BERLINCLOCK).",
+            "Run `uncover schema decipher modular-tower`.")
+    }
+
+    let is_crib: Vec<bool> = []
+    for _ in 0..n { is_crib.push(false) }
+    let by_pt: Vec<Vec<u64>> = []
+    for _ in 0..26u64 { by_pt.push([]) }
+    for pair in cribs {
+        let pos = pair.0
+        let pt = pair.1
+        if pos < n {
+            is_crib[pos] = true
+            by_pt[pt.to_u64()].push(pos)
+        }
+    }
+    let crib_groups: Vec<Vec<u64>> = []
+    let total_dof: u64 = 0
+    for l in 0..26u64 {
+        if by_pt[l].len() >= 2 {
+            total_dof += by_pt[l].len() - 1
+            crib_groups.push(by_pt[l].clone())
+        }
+    }
+    if total_dof == 0 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher modular-tower", "no_repeated_crib_letters", "user_input", true,
+            "Crib contains zero repeated plaintext letters (0 collision DOF).", "Provide cribs with repeated letters.")
+    }
+
+    // Scan 2-adic towers m in {2, 4, 8, 16} across b = 0..15 (and m=32 lift across b and b+16)
+    let best_b: u64 = 0
+    let best_sum16: u64 = 0
+    let best_h2: u64 = 0
+    let best_h4: u64 = 0
+    let best_h8: u64 = 0
+    let best_h16: u64 = 0
+    for b_s in 0..16u64 {
+        let h2 = count_tower_hits(vals.clone(), crib_groups.clone(), 2, b_s)
+        let h4 = count_tower_hits(vals.clone(), crib_groups.clone(), 4, b_s)
+        let h8 = count_tower_hits(vals.clone(), crib_groups.clone(), 8, b_s)
+        let h16 = count_tower_hits(vals.clone(), crib_groups.clone(), 16, b_s)
+        let tot = h2 + h4 + h8 + h16
+        if tot > best_sum16 || (tot == best_sum16 && h16 > best_h16) {
+            best_sum16 = tot
+            best_b = b_s
+            best_h2 = h2
+            best_h4 = h4
+            best_h8 = h8
+            best_h16 = h16
+        }
+    }
+    let h32_a = count_tower_hits(vals.clone(), crib_groups.clone(), 32, best_b)
+    let h32_b = count_tower_hits(vals.clone(), crib_groups.clone(), 32, best_b + 16)
+    let best_h32 = if h32_a >= h32_b { h32_a } else { h32_b }
+
+    // Also scan general best modulus m in 2..max_m by normalized excess hits/(dof/m)
+    let best_gen_m: u64 = 2
+    let best_gen_b: u64 = 0
+    let best_gen_hits: u64 = 0
+    let best_gen_z: f64 = -1.0
+    for m in 2..(max_m + 1) {
+        let exp_h = total_dof.to_f64() / m.to_f64()
+        let sd = std.f64.sqrt(exp_h * (1.0 - 1.0 / m.to_f64()) + 1.0e-9)
+        for b_s in 0..m {
+            let h = count_tower_hits(vals.clone(), crib_groups.clone(), m, b_s)
+            let z = (h.to_f64() - exp_h) / sd
+            if z > best_gen_z {
+                best_gen_z = z
+                best_gen_m = m
+                best_gen_b = b_s
+                best_gen_hits = h
+            }
+        }
+    }
+
+    // Frozen-crib blind non-crib holdout correlation & seeded permutation Phipson-Smyth p-values!
+    let r4 = blind_holdout_corr(vals.clone(), is_crib.clone(), cribs.clone(), 4, best_b)
+    let r8 = blind_holdout_corr(vals.clone(), is_crib.clone(), cribs.clone(), 8, best_b)
+    let r16 = blind_holdout_corr(vals.clone(), is_crib.clone(), cribs.clone(), 16, best_b)
+
+    let unseen_pos: Vec<u64> = []
+    for i in 0..n {
+        if !is_crib[i] { unseen_pos.push(i) }
+    }
+    let rng = uncover.util.Rng.from_seed(seed)
+    let ge_r4: u64 = 0
+    let ge_r8: u64 = 0
+    let ge_r16: u64 = 0
+    let ge_both816: u64 = 0
+    let shuf = vals.clone()
+    for _ in 0..draws {
+        // Shuffle ONLY unseen positions (strict frozen-crib blind permutation!)
+        if unseen_pos.len() >= 2 {
+            let k = unseen_pos.len() - 1
+            while k > 0 {
+                let j = rng.next_bound(k + 1)
+                let pk = unseen_pos[k]
+                let pj = unseen_pos[j]
+                let tmp = shuf[pk]
+                shuf[pk] = shuf[pj]
+                shuf[pj] = tmp
+                k -= 1
+            }
+        }
+        let sr4 = blind_holdout_corr(shuf.clone(), is_crib.clone(), cribs.clone(), 4, best_b)
+        let sr8 = blind_holdout_corr(shuf.clone(), is_crib.clone(), cribs.clone(), 8, best_b)
+        let sr16 = blind_holdout_corr(shuf.clone(), is_crib.clone(), cribs.clone(), 16, best_b)
+        if sr4 >= r4 - 1.0e-12 { ge_r4 += 1 }
+        if sr8 >= r8 - 1.0e-12 { ge_r8 += 1 }
+        if sr16 >= r16 - 1.0e-12 { ge_r16 += 1 }
+        if sr8 >= r8 - 1.0e-12 && sr16 >= r16 - 1.0e-12 { ge_both816 += 1 }
+    }
+    let p_r4 = (ge_r4 + 1).to_f64() / (draws + 1).to_f64()
+    let p_r8 = (ge_r8 + 1).to_f64() / (draws + 1).to_f64()
+    let p_r16 = (ge_r16 + 1).to_f64() / (draws + 1).to_f64()
+    let p_both = (ge_both816 + 1).to_f64() / (draws + 1).to_f64()
+
+    let verdict = if best_gen_z >= 4.0 && (p_r8 < 0.05 || p_r16 < 0.05) {
+        "SIGNIFICANT_MODULAR_TOWER_WITH_BLIND_HOLDOUT_CORROBORATION"
+    } else if best_gen_z >= 4.0 {
+        "CRIB_MODULAR_SPIKE_UNCORROBORATED_ON_BLIND_HOLDOUT"
+    } else {
+        "NO_SIGNIFICANT_MODULAR_TOWER"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"alphabet\":")
+    uncover.util.push_json_str(mut b, alph_spec)
+    b.push_str(",\"length\":")
+    b.push_u64(n)
+    b.push_str(",\"crib_collision_dof\":")
+    b.push_u64(total_dof)
+    b.push_str(",\"unseen_holdout_chars\":")
+    b.push_u64(unseen_pos.len())
+    b.push_str(",\"best_2adic_slope_b\":")
+    b.push_u64(best_b)
+    b.push_str(",\"tower_2adic_hits_m2_4_8_16_32\":[")
+    b.push_u64(best_h2)
+    b.push_byte(',')
+    b.push_u64(best_h4)
+    b.push_byte(',')
+    b.push_u64(best_h8)
+    b.push_byte(',')
+    b.push_u64(best_h16)
+    b.push_byte(',')
+    b.push_u64(best_h32)
+    b.push_str("],\"tower_sum_m2_to_m16\":")
+    b.push_u64(best_sum16)
+    b.push_str(",\"best_general_modulus\":{\"m\":")
+    b.push_u64(best_gen_m)
+    b.push_str(",\"b\":")
+    b.push_u64(best_gen_b)
+    b.push_str(",\"hits\":")
+    b.push_u64(best_gen_hits)
+    b.push_str(",\"z_approx\":")
+    b.push_str(uncover.util.fmt_f64(best_gen_z, 4))
+    b.push_str("},\"blind_holdout\":{\"draws\":")
+    b.push_u64(draws)
+    b.push_str(",\"r4\":")
+    b.push_str(uncover.util.fmt_f64(r4, 4))
+    b.push_str(",\"p_ps_r4\":")
+    b.push_str(uncover.util.fmt_f64(p_r4, 5))
+    b.push_str(",\"r8\":")
+    b.push_str(uncover.util.fmt_f64(r8, 4))
+    b.push_str(",\"p_ps_r8\":")
+    b.push_str(uncover.util.fmt_f64(p_r8, 5))
+    b.push_str(",\"r16\":")
+    b.push_str(uncover.util.fmt_f64(r16, 4))
+    b.push_str(",\"p_ps_r16\":")
+    b.push_str(uncover.util.fmt_f64(p_r16, 5))
+    b.push_str(",\"p_ps_r8_and_r16\":")
+    b.push_str(uncover.util.fmt_f64(p_both, 5))
+    b.push_str("}}")
+    uncover.util.ok_result("ANALYSIS", "decipher modular-tower", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M29: Universal Multi-Cipher Crib-Dragger, Enigma Fixed-Point & Bombe Menu Finder
+// ============================================================================
+priv fn count_bombe_loops(pt: Vec<u8>, ct_slice: Vec<u8>) -> u64 {
+    // Undirected graph on 26 letter vertices with edges (pt[i], ct_slice[i]).
+    // Number of independent cycles (cyclomatic complexity) = E - V_active + C_components.
+    // Every closed loop cuts Enigma Bombe false stops by ~26x!
+    let parent: Vec<u64> = []
+    let active: Vec<bool> = []
+    for i in 0..26u64 {
+        parent.push(i)
+        active.push(false)
+    }
+    let edges: u64 = 0
+    for i in 0..pt.len() {
+        let u = pt[i].to_u64()
+        let v = ct_slice[i].to_u64()
+        active[u] = true
+        active[v] = true
+        edges += 1
+        // Find roots
+        let ru = u
+        while parent[ru] != ru { ru = parent[ru] }
+        let rv = v
+        while parent[rv] != rv { rv = parent[rv] }
+        if ru != rv {
+            parent[rv] = ru
+        }
+    }
+    let v_act: u64 = 0
+    let comps: u64 = 0
+    for i in 0..26u64 {
+        if active[i] {
+            v_act += 1
+            if parent[i] == i { comps += 1 }
+        }
+    }
+    if edges + comps > v_act {
+        edges + comps - v_act
+    } else {
+        0
+    }
+}
+
+pub fn cmd_crib_drag(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let crib_raw = p.get_or("--crib", "")
+    let mode = uncover.util.to_lower_ascii(p.get_or("--mode", "all"))
+    let alph_spec = p.get_or("--alphabet", "AZ")
+    let top_k = uncover.util.parse_u64_or(p.get_or("--top", "8"), 8)
+
+    let ct_a = uncover.crypto_lang.extract_alpha(raw)
+    let crib_a = uncover.crypto_lang.extract_alpha(crib_raw)
+    let n = ct_a.len()
+    let m = crib_a.len()
+    if m < 3 || n < m {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher crib-drag", "invalid_arguments", "user_input", true,
+            "Provide ciphertext (len >= crib) and --crib <WORD> (len >= 3).", "Run `uncover schema decipher crib-drag`.")
+    }
+    let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet(alph_spec.clone())
+    let tbl = uncover.crypto_lang.en_bigram_table()
+
+    // 1. Enigma / Involutory no-fixed-point check + Bombe closed-loop menu count
+    let enigma_valid: u64 = 0
+    let best_bombe_pos: u64 = 0
+    let best_bombe_loops: u64 = 0
+    let enigma_samples: Vec<str> = []
+
+    // 2. Vigenere / Beaufort / Variant Beaufort keystream scoring (detects running-key or English keyword!)
+    let best_vig_pos: u64 = 0
+    let best_vig_sc: f64 = -99.0
+    let best_vig_key: str = ""
+    let best_beau_pos: u64 = 0
+    let best_beau_sc: f64 = -99.0
+    let best_beau_key: str = ""
+    let best_varb_pos: u64 = 0
+    let best_varb_sc: f64 = -99.0
+    let best_varb_key: str = ""
+
+    // 3. Mono / Homophonic pattern match positions
+    let mono_hits: Vec<u64> = []
+
+    for pos in 0..(n - m + 1) {
+        // Enigma fixed-point check
+        let has_fp = false
+        let slice: Vec<u8> = []
+        for j in 0..m {
+            let c = ct_a[pos + j]
+            slice.push(c)
+            if c == crib_a[j] { has_fp = true }
+        }
+        if !has_fp {
+            enigma_valid += 1
+            let loops = count_bombe_loops(crib_a.clone(), slice.clone())
+            if loops > best_bombe_loops || enigma_valid == 1 {
+                best_bombe_loops = loops
+                best_bombe_pos = pos
+            }
+            if enigma_samples.len() < top_k {
+                enigma_samples.push("pos=${pos}(loops=${loops})")
+            }
+        }
+
+        // Mono/homophonic check
+        let ok_mono = true
+        let mp: Map<u8, u8> = Map.new()
+        for j in 0..m {
+            let c = ct_a[pos + j]
+            let pt = crib_a[j]
+            if mp.lookup(c) is .Some(prev) {
+                if prev != pt { ok_mono = false; break }
+            } else {
+                mp.insert(c, pt)
+            }
+        }
+        if ok_mono { mono_hits.push(pos) }
+
+        // Vig/Beau/VarBeau keystream extraction
+        let kv: Vec<u8> = []
+        let kb: Vec<u8> = []
+        let kvb: Vec<u8> = []
+        for j in 0..m {
+            let ci = inv[ct_a[pos + j].to_u64()].to_u64()
+            let pi = inv[crib_a[j].to_u64()].to_u64()
+            kv.push(fwd[(ci + 26 - pi) % 26])
+            kb.push(fwd[(ci + pi) % 26])
+            kvb.push(fwd[(pi + 26 - ci) % 26])
+        }
+        let sv = (uncover.crypto_lang.score_bigram_raw(kv.clone(), tbl.clone(), true).to_f64() / 100.0) / (m - 1).to_f64()
+        let sb = (uncover.crypto_lang.score_bigram_raw(kb.clone(), tbl.clone(), true).to_f64() / 100.0) / (m - 1).to_f64()
+        let svb = (uncover.crypto_lang.score_bigram_raw(kvb.clone(), tbl.clone(), true).to_f64() / 100.0) / (m - 1).to_f64()
+        if sv > best_vig_sc {
+            best_vig_sc = sv
+            best_vig_pos = pos
+            best_vig_key = uncover.crypto_lang.alpha_to_str(kv)
+        }
+        if sb > best_beau_sc {
+            best_beau_sc = sb
+            best_beau_pos = pos
+            best_beau_key = uncover.crypto_lang.alpha_to_str(kb)
+        }
+        if svb > best_varb_sc {
+            best_varb_sc = svb
+            best_varb_pos = pos
+            best_varb_key = uncover.crypto_lang.alpha_to_str(kvb)
+        }
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"CRIB_DRAG_COMPLETE\",\"mode\":")
+    uncover.util.push_json_str(mut b, mode)
+    b.push_str(",\"alphabet\":")
+    uncover.util.push_json_str(mut b, alph_spec)
+    b.push_str(",\"crib\":")
+    uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(crib_a))
+    b.push_str(",\"offsets_tested\":")
+    b.push_u64(n - m + 1)
+    b.push_str(",\"enigma_no_fixed_point\":{\"valid_offsets\":")
+    b.push_u64(enigma_valid)
+    b.push_str(",\"best_bombe_pos\":")
+    b.push_u64(best_bombe_pos)
+    b.push_str(",\"best_bombe_closed_loops\":")
+    b.push_u64(best_bombe_loops)
+    b.push_str(",\"sample_offsets\":")
+    b.push_str(uncover.util.json_str_array(enigma_samples))
+    b.push_str("},\"homophonic_mono_consistent_offsets\":")
+    b.push_u64(mono_hits.len())
+    b.push_str(",\"best_vigenere_keystream\":{\"pos\":")
+    b.push_u64(best_vig_pos)
+    b.push_str(",\"keystream\":")
+    uncover.util.push_json_str(mut b, best_vig_key)
+    b.push_str(",\"bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_vig_sc, 4))
+    b.push_str("},\"best_beaufort_keystream\":{\"pos\":")
+    b.push_u64(best_beau_pos)
+    b.push_str(",\"keystream\":")
+    uncover.util.push_json_str(mut b, best_beau_key)
+    b.push_str(",\"bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_beau_sc, 4))
+    b.push_str("},\"best_varbeau_keystream\":{\"pos\":")
+    b.push_u64(best_varb_pos)
+    b.push_str(",\"keystream\":")
+    uncover.util.push_json_str(mut b, best_varb_key)
+    b.push_str(",\"bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_varb_sc, 4))
+    b.push_str("}}")
+    uncover.util.ok_result("ANALYSIS", "decipher crib-drag", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

@@ -69,3 +69,15 @@ uncover forensics image-audit --input photo.jpg --case ./case --summary
   ```bash
   uncover forensics csv-profile --input ledger.csv --case ./case --summary
   ```
+
+## Redaction-Box Width Audits & Shredded Strip Reassembly (v5.0 · `M36`–`M37`)
+
+- **Redaction Box Width & Multiplicity Firewall (`forensics redaction-fit`, `M36`):** Measures proportional (Helvetica/Arial) or monospace (`--font mono`) pixel/character widths against either a closed `--candidates` entity roster or the bundled 165k ENABLE1 dictionary (with optional `--prefix` / `--suffix` constraints). Enforces a **Hard Multiplicity Firewall** (`STOP_AMBIGUOUS_REDACTION_WIDTH_TOO_MANY_FITS` whenever `>5` candidates fit) and **Zero Vigilante Naming** so agents never fabricate a single name inside an ambiguous PDF/email redaction box:
+  ```bash
+  uncover forensics redaction-fit --chars 8 --font-size 12 --tolerance-px 3 --case ./case --summary
+  uncover forensics redaction-fit --width-px 72 --candidates roster.txt --font proportional --tolerance-px 2.5 --case ./case --summary
+  ```
+- **Shredded Document Vertical-Strip Reassembler (`forensics strip-reassemble`, `M37`):** Scores every directed strip junction `(i → j)` across all horizontal lines using empirical 26×26 English bigrams + trigrams + left/right margin cleanliness, then solves the exact global optimum for `K <= 7` strips or multi-start greedy + cut-and-splice + 2-opt for `K > 7`. Pair with `uncover decipher visual-join` (`M17`) when physical scan tear edges/line pitch are available:
+  ```bash
+  uncover forensics strip-reassemble --input strips.json --case ./case --summary
+  ```

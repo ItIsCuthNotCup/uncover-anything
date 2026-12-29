@@ -202,6 +202,7 @@ pub fn run_route(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } 
                         domain_lane = "Lane A: Short Cryptogram / Cipher (Gate Mandatory)"
                         feasibility_required = true
                         first_moves.push("uncover gate cipher --input \"${raw_target}\" --cipher-model homophonic --alphabet-size 26 --case ./case --summary")
+                        first_moves.push("uncover decipher classify --input \"${raw_target}\" --case ./case --summary")
                         first_moves.push("uncover decipher initialism-bayes --input \"${raw_target}\" --case ./case --summary")
                         reference_guide = "references/decipherment-and-ciphers.md"
                         pitfalls.push("STOP immediately if STOP_BELOW_UNICITY triggers.")
@@ -214,6 +215,8 @@ pub fn run_route(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } 
                         domain_lane = "Lane A: Text / Script / Cipher Triage"
                         feasibility_required = true
                         first_moves.push("uncover gate cipher --input \"${raw_target}\" --cipher-model monoalphabetic --alphabet-size 26 --case ./case --summary")
+                        first_moves.push("uncover decipher classify --input \"${raw_target}\" --case ./case --summary")
+                        first_moves.push("uncover decipher kasiski --input \"${raw_target}\" --case ./case --summary")
                         reference_guide = "references/decipherment-and-ciphers.md"
                     }
                 }
@@ -224,6 +227,7 @@ pub fn run_route(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } 
                     domain_lane = "Lane A: Short Cryptogram / Literal String (Gate Mandatory)"
                     feasibility_required = true
                     first_moves.push("uncover gate cipher --text \"${trimmed}\" --cipher-model homophonic --alphabet-size 26 --case ./case --summary")
+                    first_moves.push("uncover decipher classify --text \"${trimmed}\" --case ./case --summary")
                     first_moves.push("uncover decipher initialism-bayes --text \"${trimmed}\" --case ./case --summary")
                     reference_guide = "references/decipherment-and-ciphers.md"
                     pitfalls.push("Check Shannon unicity before running any solver.")

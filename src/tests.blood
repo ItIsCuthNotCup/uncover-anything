@@ -161,24 +161,26 @@ test "memfs: universal artifact inspector catches PDF edits, EML spoofing, HTML 
 }
 
 test "memfs: forensics collate, csv-profile, benford firewall, and khipu ledger audit" {
-    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
-        let _ = try std.sys.write_text("/a.txt", "the quick brown fox jumps over the lazy dog in london archive")
-        let _ = try std.sys.write_text("/b.txt", "a report says the quick brown fox jumps over the lazy dog clearly")
-        let col = uncover.forensics.run_forensics("collate", ["--left", "/a.txt", "--right", "/b.txt"])
-        assert col.exit_code == 0
-        assert col.json.contains("longest_verbatim_span") || col.json.contains("jaccard")
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+            let _ = try std.sys.write_text("/a.txt", "the quick brown fox jumps over the lazy dog in london archive")
+            let _ = try std.sys.write_text("/b.txt", "a report says the quick brown fox jumps over the lazy dog clearly")
+            let col = uncover.forensics.run_forensics("collate", ["--left", "/a.txt", "--right", "/b.txt"])
+            assert col.exit_code == 0
+            assert col.json.contains("longest_verbatim_span") || col.json.contains("jaccard")
 
-        let _ = try std.sys.write_text("/small.csv", "id,amount\n1,12\n2,34\n3,56\n")
-        let prof = uncover.forensics.run_forensics("csv-profile", ["--input", "/small.csv"])
-        assert prof.exit_code == 0
-        let benf = uncover.forensics.run_forensics("benford", ["--input", "/small.csv", "--column", "amount"])
-        assert benf.json.contains("INAPPLICABLE") || benf.json.contains("FIREWALL") || benf.json.contains("inapplicable")
+            let _ = try std.sys.write_text("/small.csv", "id,amount\n1,12\n2,34\n3,56\n")
+            let prof = uncover.forensics.run_forensics("csv-profile", ["--input", "/small.csv"])
+            assert prof.exit_code == 0
+            let benf = uncover.forensics.run_forensics("benford", ["--input", "/small.csv", "--column", "amount"])
+            assert benf.json.contains("INAPPLICABLE") || benf.json.contains("FIREWALL") || benf.json.contains("inapplicable")
 
-        let khipu = "{\"cords\":[{\"role\":\"top\",\"value\":125},{\"role\":\"pendant\",\"value\":40},{\"role\":\"pendant\",\"value\":50},{\"role\":\"pendant\",\"value\":35}]}"
-        let _ = try std.sys.write_text("/khipu.json", khipu)
-        let kh = uncover.decipher.run_decipher("audit-ledger", ["--input", "/khipu.json", "--system", "khipu_physical"])
-        assert kh.exit_code == 0
-        assert kh.json.contains("EXACT_ARITHMETIC_SUM_MATCH")
+            let khipu = "{\"cords\":[{\"role\":\"top\",\"value\":125},{\"role\":\"pendant\",\"value\":40},{\"role\":\"pendant\",\"value\":50},{\"role\":\"pendant\",\"value\":35}]}"
+            let _ = try std.sys.write_text("/khipu.json", khipu)
+            let kh = uncover.decipher.run_decipher("audit-ledger", ["--input", "/khipu.json", "--system", "khipu_physical"])
+            assert kh.exit_code == 0
+            assert kh.json.contains("EXACT_ARITHMETIC_SUM_MATCH")
+        }
     }
 }
 
@@ -257,3 +259,89 @@ test "fixtures: Z13 offline unicity gate, Ramanujan publication gate, Lean 4 cle
         assert !skill_md.contains("/opt/antigravity")
     }
 }
+
+test "v5.0 historical cryptanalysis: Kryptos K1/K2/K3 crack, K4 2-adic tower + exact 26! Q1/Q2 proof & CTAK elim" {
+    provide { std.sys.Host } {
+        // Kryptos K1 (PALIMPSEST via bundled dictionary)
+        let k1 = "EMUFPHZLRFAXYUSDJKZLDKRNSHGNFIVJYQTQUXQBQVYUVLLTREVJYQTMKYRDMFD"
+        let r_k1 = uncover.crypto_algebra.cmd_poly_solve(["--text", k1, "--alphabet", "KRYPTOS", "--period", "10", "--dict"])
+        assert r_k1.exit_code == 0
+        assert r_k1.json.contains("\"recovered_key\": \"PALIMPSEST\"")
+        assert r_k1.json.contains("BETWEENSUBTLESHADING")
+
+        // Kryptos K2 (ABSCISSA blind without specifying period!)
+        let k2 = "VFPJUDEEHZWETZYVGWHKKQETGFQJNCEGGWHKKDQMCPFQZDQMMIAGPFXHQRLGTIMVMZJANQLVKQEDAGDVFRPJUNGEUNAQZGZLECGYUXUEENJTBJLBQCRTBJDFHRRYIZETKZEMVDUFKSJHKFWHKUWQLSZFTIHHDDDUVHDWKBFUFPWNTDFIYCUQZEREEVLDKFEZMOQQJLTTUGSYQPFEUNLAVIDXFLGGTEZFKZBSFDQVGOGIPUFXHHDRKFFHQNTGPUAECNUVPDJMQCLQUMUNEDFQELZZVRRGKFFVOEEXBDMVPNFQXEZLGREDNQFMPNZGLFLPMRJQYALMGNUVPDXVKPDQUMEBEDMHDAFMJGZNUPLGEWJLLAETG"
+        let r_k2 = uncover.crypto_algebra.cmd_poly_solve(["--text", k2, "--alphabet", "KRYPTOS"])
+        assert r_k2.exit_code == 0
+        assert r_k2.json.contains("\"recovered_key\": \"ABSCISSA\"")
+        assert r_k2.json.contains("ITWASTOTALLYINVISIBLE")
+
+        // Kryptos K3 (classified as PURE_TRANSPOSITION & cracked blind by double matrix rotation!)
+        let k3 = "ENDYAHROHNLSRHEOCPTEOIBIDYSHNAIACHTNREYULDSLLSLLNOHSNOSMRWXMNETPRNGATIHNRARPESLNNELEBLPIIACAEWMTWNDITEENRAHCTENEUDRETNHAEOETFOLSEDTIWENHAEIOYTEYQHEENCTAYCREIFTBRSPAMHHEWENATAMATEGYEERLBTEEFOASFIOTUETUAEOTOARMAEERTNRTIBSEDDNIAAHTTMSTEWPIEROAGRIEWFEBAECTDDHILCEIHSITEGOEAOSDDRYDLORITRKLMLEHAGTDHARDPNEOHMGFMFEUHEECDMRIPFEIMEHNLSSTTRTVDOHW"
+        let r_k3_cls = uncover.crypto_diag.cmd_classify(["--text", k3.clone()])
+        assert r_k3_cls.exit_code == 0
+        assert r_k3_cls.json.contains("PURE_TRANSPOSITION_K3_COLUMNAR_ROUTE")
+        let r_k3 = uncover.crypto_transp_hom.cmd_transpose_scan(["--text", k3, "--families", "matrix"])
+        assert r_k3.exit_code == 0
+        assert r_k3.json.contains("SLOWLYDESPARATLYSLOWLY")
+
+        // Kryptos K4 (2-adic tower b=7 + blind holdout + exact 26! Q1/Q2 proof + indicator-invariant CTAK/PTAK)
+        let k4 = "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR"
+        let cribs = "21:EASTNORTHEAST,63:BERLINCLOCK"
+        let r_mt = uncover.crypto_diag.cmd_modular_tower(["--text", k4.clone(), "--cribs", cribs.clone(), "--draws", "500", "--seed", "42"])
+        assert r_mt.exit_code == 0
+        assert r_mt.json.contains("\"best_2adic_slope_b\": 7")
+        assert r_mt.json.contains("\"tower_sum_m2_to_m16\": 34")
+        assert r_mt.json.contains("SIGNIFICANT_MODULAR_TOWER_WITH_BLIND_HOLDOUT_CORROBORATION")
+
+        let r_qe = uncover.crypto_algebra.cmd_quagmire_elim(["--text", k4.clone(), "--cribs", cribs.clone(), "--max-period", "17"])
+        assert r_qe.exit_code == 0
+        assert r_qe.json.contains("P=13(free=1,inj=5,max_ic=0.03737)")
+
+        let r_ak = uncover.crypto_algebra.cmd_autokey_scan(["--text", k4, "--cribs", cribs, "--alphabet", "KRYPTOS", "--max-lag", "20"])
+        assert r_ak.exit_code == 0
+        assert r_ak.json.contains("ELIMINATED_ALL_INDICATOR_ALIGNMENTS_CTAK_PTAK")
+    }
+}
+
+test "v5.0 Enigma I crack, M10 positive controls, Beale book cipher, redaction firewall & shredded strip reassembly" {
+    provide { std.sys.Host } {
+        // 1. Authentic 3-rotor Enigma I (2-4-1, UKW-B, pos KRY) encrypt + blind crack across 17,576 positions
+        let pt = "WEATHERREPORTNORTHATLANTICSECTORCLEARVISIBILITYTENMILESWINDEASTNORTHEAST"
+        let enc_r = uncover.crypto_enigma_forensics.cmd_enigma_scan(["--text", pt, "--rotors", "2-4-1", "--reflector", "B", "--pos", "KRY", "--encrypt"])
+        assert enc_r.exit_code == 0
+        assert enc_r.json.contains("OKNBKRYFSVYVEWALDSIMUZKRANEUPOQQ")
+        let crack_r = uncover.crypto_enigma_forensics.cmd_enigma_scan([
+            "--text", "OKNBKRYFSVYVEWALDSIMUZKRANEUPOQQYPHZKCEMYFRTLUAFQTFVRGIKKMJBXRIHYMSIHEUX",
+            "--rotors", "2-4-1", "--reflector", "B", "--crib", "WEATHERREPORT", "--crib-pos", "0",
+        ])
+        assert crack_r.exit_code == 0
+        assert crack_r.json.contains("\"best_pos\": \"KRY\"")
+        assert crack_r.json.contains("WEATHERREPORTNORTHATLANTICSECTOR")
+
+        // 2. Automated M10 positive control suite (all 7 cipher families)
+        let m10 = uncover.crypto_transp_hom.cmd_m10_control(["--family", "all", "--length", "180", "--seed", "42"])
+        assert m10.exit_code == 0
+        assert m10.json.contains("M10_ALL_POSITIVE_CONTROLS_PASSED")
+
+        // 3. Redaction-fit anti-hallucination firewall on bundled 165k wordlist
+        let rf = uncover.crypto_enigma_forensics.cmd_redaction_fit(["--chars", "8", "--font-size", "12", "--tolerance-px", "3"])
+        assert rf.exit_code == 0
+        assert rf.json.contains("STOP_AMBIGUOUS_REDACTION_WIDTH_TOO_MANY_FITS")
+    }
+
+    // 4. MemFs tests for Beale book-scan & shredded strip reassembly
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let _ = try std.sys.write_text("/book.txt", "When in the Course of human events it becomes necessary for one people to dissolve")
+        let bk = uncover.crypto_transp_hom.cmd_book_scan(["--mode", "book", "--corpus", "/book.txt", "--text", "3, 6, 7"])
+        assert bk.exit_code == 0
+        assert bk.json.contains("\"plaintext\": \"THE\"")
+
+        let strips_json = "{\"strips\":[{\"id\":\"S3\",\"lines\":[\"TRANSMIT\",\" RADIO S\",\" ARCHIVI\",\" CLAIMS \"]},{\"id\":\"S0\",\"lines\":[\"THE SECR\",\"AT MIDNI\",\"VERIFY A\",\"DO NOT T\"]},{\"id\":\"S5\",\"lines\":[\" BERLIN\",\"ORDERS.\",\"VIDENCE\",\"SOURCES\"]},{\"id\":\"S2\",\"lines\":[\"GE WAS \",\"R STRICT\",\"SUMS BEF\",\"ERIFIED \"]},{\"id\":\"S4\",\"lines\":[\"TED FROM\",\"ILENCE \",\"NG E\",\"WITHOUT \"]},{\"id\":\"S1\",\"lines\":[\"ET MESSA\",\"GHT UNDE\",\"LL CHECK\",\"RUST UNV\"]}]}"
+        let _ = try std.sys.write_text("/strips.json", strips_json)
+        let sr = uncover.crypto_enigma_forensics.cmd_strip_reassemble(["--input", "/strips.json"])
+        assert sr.exit_code == 0
+        assert sr.json.contains("STRIP_REASSEMBLY_COMPLETE")
+    }
+}
+

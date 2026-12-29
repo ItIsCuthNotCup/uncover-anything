@@ -1,6 +1,6 @@
 # AGENTS.md — Repository Guidance for `uncover-anything`
 
-This repository ships the **`uncover-anything`** Agent Skill and a **100% pure Blood (`v4.0.0`)** zero-MCP native CLI (`uncover`).
+This repository ships the **`uncover-anything`** Agent Skill and a **100% pure Blood (`v5.0.0`)** zero-MCP native CLI (`uncover`).
 
 - **Canonical skill path:** `.agents/skills/uncover-anything/SKILL.md`
 - **Blood package manifest:** `package.blood` (`entry: "uncover.main"`)

@@ -1,0 +1,1065 @@
+namespace uncover.crypto_transp_hom
+
+// Transposition, Homophonic/Nomenclator, Book/Fractionation & M10 Harness (v5.0.0):
+//   M31: transpose-scan    — Rail Fence, Z340 Period-k Diagonal, K3 Single/Double Matrix Rotations & Columnar
+//   M32: homophonic-solve  — Tokenized Multi-Language (EN/DE/FR/LA) Homophonic & Nomenclator SA Solver
+//   M33: book-scan         — Beale Book Cipher, Running-Key Corpus Scan & Polybius/ADFGVX/VIC Checkerboard
+//   M34: m10-control       — Automated Matched M10 Positive-Control Benchmark Harness
+
+priv fn read_cipher_input(p: uncover.util.ParsedArgs) -> str needs { std.sys.Fs } {
+    let t = p.get_or("--text", "")
+    if !t.is_empty() { return t }
+    let ct = p.get_or("--ciphertext", "")
+    if !ct.is_empty() { return ct }
+    let inp = p.get_or("--input", "")
+    if !inp.is_empty() { return uncover.util.read_text_or(inp, "") }
+    ""
+}
+
+// ============================================================================
+// M31: Multi-Family Transposition Scanner (K3 Matrix, Z340 Diagonal, Rail, Columnar)
+// ============================================================================
+pub fn apply_matrix_rot_cw(v: Vec<u8>, rows: u64, cols: u64) -> Vec<u8> {
+    // Write row-major into rows x cols, rotate 90 deg CW -> read cols x rows row-major:
+    // new(r2, c2) = old(rows - 1 - c2, r2)
+    let out: Vec<u8> = []
+    for r2 in 0..cols {
+        for c2 in 0..rows {
+            let orow = rows - 1 - c2
+            let ocol = r2
+            out.push(v[orow * cols + ocol])
+        }
+    }
+    out
+}
+
+pub fn apply_matrix_rot_ccw(v: Vec<u8>, rows: u64, cols: u64) -> Vec<u8> {
+    // Write row-major into rows x cols, rotate 90 deg CCW -> read cols x rows row-major:
+    // new(r2, c2) = old(c2, cols - 1 - r2)
+    let out: Vec<u8> = []
+    for r2 in 0..cols {
+        for c2 in 0..rows {
+            let orow = c2
+            let ocol = cols - 1 - r2
+            out.push(v[orow * cols + ocol])
+        }
+    }
+    out
+}
+
+pub fn decrypt_rail_fence(v: Vec<u8>, rails: u64) -> Vec<u8> {
+    let n = v.len()
+    if rails < 2 || rails >= n { return v.clone() }
+    let cycle = 2 * (rails - 1)
+    let rail_len: Vec<u64> = []
+    for _ in 0..rails { rail_len.push(0u64) }
+    for i in 0..n {
+        let m = i % cycle
+        let r = if m < rails { m } else { cycle - m }
+        rail_len[r] += 1
+    }
+    let offsets: Vec<u64> = []
+    let acc: u64 = 0
+    for r in 0..rails {
+        offsets.push(acc)
+        acc += rail_len[r]
+    }
+    let cur: Vec<u64> = []
+    for r in 0..rails { cur.push(offsets[r]) }
+    let out: Vec<u8> = []
+    for i in 0..n {
+        let m = i % cycle
+        let r = if m < rails { m } else { cycle - m }
+        out.push(v[cur[r]])
+        cur[r] += 1
+    }
+    out
+}
+
+pub fn decrypt_columnar(ct: Vec<u8>, perm: Vec<u64>) -> Vec<u8> {
+    // perm[k] = original column index read out at k-th ciphertext block
+    let n = ct.len()
+    let w = perm.len()
+    let base_rows = n / w
+    let rem = n % w
+    let col_start: Vec<u64> = []
+    for _ in 0..w { col_start.push(0u64) }
+    let pos: u64 = 0
+    for k in 0..w {
+        let orig_c = perm[k]
+        col_start[orig_c] = pos
+        let len_c = base_rows + (if orig_c < rem { 1 } else { 0 })
+        pos += len_c
+    }
+    let out: Vec<u8> = []
+    let max_rows = base_rows + (if rem > 0 { 1 } else { 0 })
+    for r in 0..max_rows {
+        for c in 0..w {
+            let idx = r * w + c
+            if idx < n {
+                out.push(ct[col_start[c] + r])
+            }
+        }
+    }
+    out
+}
+
+priv fn next_perm(mut a: Vec<u64>) -> bool {
+    let n = a.len()
+    if n < 2 { return false }
+    let i = n - 2
+    while a[i] >= a[i + 1] {
+        if i == 0 { return false }
+        i -= 1
+    }
+    let j = n - 1
+    while a[j] <= a[i] { j -= 1 }
+    let tmp = a[i]
+    a[i] = a[j]
+    a[j] = tmp
+    let l = i + 1
+    let r = n - 1
+    while l < r {
+        let t = a[l]
+        a[l] = a[r]
+        a[r] = t
+        l += 1
+        r -= 1
+    }
+    true
+}
+
+priv fn count_homophonic_bigram_repeats(ids: Vec<u64>) -> u64 {
+    let seen: Set<u64> = Set.new()
+    let rep: u64 = 0
+    if ids.len() < 2 { return 0 }
+    for i in 0..(ids.len() - 1) {
+        let key = ids[i] * 100000u64 + ids[i + 1]
+        if seen.contains(key) {
+            rep += 1
+        } else {
+            let _ = seen.insert(key)
+        }
+    }
+    rep
+}
+
+pub fn cmd_transpose_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let score_mode = uncover.util.to_lower_ascii(p.get_or("--score", "english"))
+    let fam = uncover.util.to_lower_ascii(p.get_or("--families", "all"))
+    let max_w = uncover.util.parse_u64_or(p.get_or("--max-width", "7"), 7)
+    if max_w > 10 { max_w = 10 }
+
+    // Mode A: Z340-style homophonic bigram-repeat stride/diagonal scan on arbitrary tokens!
+    if score_mode == "homophonic" || score_mode == "z340" {
+        let (ids, vocab) = uncover.crypto_lang.tokenize_symbols(raw.clone(), p.get_or("--token-mode", "char"))
+        let n = ids.len()
+        if n < 20 {
+            return uncover.util.err_result(2, "ANALYSIS", "decipher transpose-scan", "too_short", "user_input", true,
+                "Need at least 20 symbols for homophonic transposition scan.", "Provide a longer cipher.")
+        }
+        let base_rep = count_homophonic_bigram_repeats(ids.clone())
+        let best_step: u64 = 1
+        let best_rep: u64 = base_rep
+        let step_hits: Vec<str> = []
+
+        // Test all linear/knight-move strides s = 1..min(60, n-1) reading at index (k*s) mod n (or by columns)
+        let lim = if n - 1 < 60 { n - 1 } else { 60 }
+        for step in 1..(lim + 1) {
+            let perm_ids: Vec<u64> = []
+            if uncover.crypto_lang.gcd_u64(step, n) == 1 {
+                for k in 0..n {
+                    perm_ids.push(ids[(k * step) % n])
+                }
+            } else {
+                // Multi-cycle stride (e.g. Z340 section stride 19 across 17x9=153 or 17x20=340!)
+                let g = uncover.crypto_lang.gcd_u64(step, n)
+                let cyc = n / g
+                for start in 0..g {
+                    for k in 0..cyc {
+                        perm_ids.push(ids[(start + k * step) % n])
+                    }
+                }
+            }
+            let rep = count_homophonic_bigram_repeats(perm_ids)
+            if rep > best_rep {
+                best_rep = rep
+                best_step = step
+            }
+            if rep >= base_rep + 4 && step > 1 && step_hits.len() < 10 {
+                step_hits.push("step=${step}(bigram_repeats=${rep})")
+            }
+        }
+
+        // Also test 2D grid knight's-move diagonals (cols = 10..24, dx=1..3, dy=1..2)
+        let best_diag_desc = ""
+        let best_diag_rep: u64 = base_rep
+        for cols in 10..25u64 {
+            if n % cols != 0 { continue }
+            let rows = n / cols
+            for dx in 1..4u64 {
+                let perm_ids: Vec<u64> = []
+                let seen_p: Vec<bool> = []
+                for _ in 0..n { seen_p.push(false) }
+                let r: u64 = 0
+                let c: u64 = 0
+                for _ in 0..n {
+                    let idx = r * cols + c
+                    if !seen_p[idx] {
+                        seen_p[idx] = true
+                        perm_ids.push(ids[idx])
+                    }
+                    r = (r + 1) % rows
+                    c = (c + dx) % cols
+                }
+                if perm_ids.len() == n {
+                    let rep = count_homophonic_bigram_repeats(perm_ids)
+                    if rep > best_diag_rep {
+                        best_diag_rep = rep
+                        best_diag_desc = "grid=${rows}x${cols} down=1 right=${dx} (effective_stride=${cols + dx})"
+                    }
+                }
+            }
+        }
+
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":")
+        uncover.util.push_json_str(mut b, if best_rep > base_rep + 4 || best_diag_rep > base_rep + 4 { "TRANSPOSITION_PERIOD_ANOMALY_DETECTED" } else { "NO_STRONG_HOMOPHONIC_STRIDE_PEAK" })
+        b.push_str(",\"score_mode\":\"homophonic_bigram_repeats\",\"length\":")
+        b.push_u64(n)
+        b.push_str(",\"unique_symbols\":")
+        b.push_u64(vocab.len())
+        b.push_str(",\"raw_bigram_repeats\":")
+        b.push_u64(base_rep)
+        b.push_str(",\"best_stride\":")
+        b.push_u64(best_step)
+        b.push_str(",\"best_stride_bigram_repeats\":")
+        b.push_u64(best_rep)
+        b.push_str(",\"elevated_strides\":")
+        b.push_str(uncover.util.json_str_array(step_hits))
+        b.push_str(",\"best_2d_diagonal\":{\"spec\":")
+        uncover.util.push_json_str(mut b, best_diag_desc)
+        b.push_str(",\"bigram_repeats\":")
+        b.push_u64(best_diag_rep)
+        b.push_str("}}")
+        return uncover.util.ok_result("ANALYSIS", "decipher transpose-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    // Mode B: English-bigram transposition unscrambler (Rail Fence, Decimation, K3 Single/Double Matrix, Columnar)
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    let n = ct.len()
+    if n < 16 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher transpose-scan", "too_short", "user_input", true,
+            "Need at least 16 alphabetic characters.", "Run `uncover schema decipher transpose-scan`.")
+    }
+    let tbl = uncover.crypto_lang.en_bigram_table()
+    let base_sc = (uncover.crypto_lang.score_bigram_raw(ct.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+    let best_sc: f64 = base_sc
+    let best_desc: str = "identity"
+    let best_pt: Vec<u8> = ct.clone()
+    let tested: u64 = 1
+
+    // 1. Rail Fence (2..14)
+    if fam == "all" || fam == "rail" {
+        for rails in 2..15u64 {
+            if rails >= n { break }
+            let cand = decrypt_rail_fence(ct.clone(), rails)
+            let sc = (uncover.crypto_lang.score_bigram_raw(cand.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+            tested += 1
+            if sc > best_sc {
+                best_sc = sc
+                best_desc = "rail_fence(rails=${rails})"
+                best_pt = cand
+            }
+        }
+    }
+
+    // 2. Period-k decimation
+    if fam == "all" || fam == "decimate" {
+        for step in 2..n {
+            if uncover.crypto_lang.gcd_u64(step, n) != 1 { continue }
+            let cand: Vec<u8> = []
+            for k in 0..n { cand.push(ct[(k * step) % n]) }
+            let sc = (uncover.crypto_lang.score_bigram_raw(cand.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+            tested += 1
+            if sc > best_sc {
+                best_sc = sc
+                best_desc = "decimation(step=${step})"
+                best_pt = cand
+            }
+        }
+    }
+
+    // 3. Kryptos K3 Single & Double Matrix Rotations (all factor pairs r x c = n!)
+    if fam == "all" || fam == "matrix" {
+        let factors: Vec<(u64, u64)> = []
+        for r in 2..n {
+            if n % r == 0 && n / r >= 2 {
+                factors.push((r, n / r))
+            }
+        }
+        // Single rotations
+        for f1 in factors {
+            let cw1 = apply_matrix_rot_cw(ct.clone(), f1.0, f1.1)
+            let sc1 = (uncover.crypto_lang.score_bigram_raw(cw1.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+            tested += 1
+            if sc1 > best_sc {
+                best_sc = sc1
+                best_desc = "matrix_rot_cw(${f1.0}x${f1.1})"
+                best_pt = cw1.clone()
+            }
+            let ccw1 = apply_matrix_rot_ccw(ct.clone(), f1.0, f1.1)
+            let sc2 = (uncover.crypto_lang.score_bigram_raw(ccw1.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+            tested += 1
+            if sc2 > best_sc {
+                best_sc = sc2
+                best_desc = "matrix_rot_ccw(${f1.0}x${f1.1})"
+                best_pt = ccw1.clone()
+            }
+            // Double matrix rotations (exact K3 mechanism: 8x42 CW/CCW -> 24x14 CW/CCW!)
+            for f2 in factors {
+                let d1 = apply_matrix_rot_cw(cw1.clone(), f2.0, f2.1)
+                let sd1 = (uncover.crypto_lang.score_bigram_raw(d1.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+                tested += 1
+                if sd1 > best_sc {
+                    best_sc = sd1
+                    best_desc = "double_matrix_cw_cw(${f1.0}x${f1.1}->${f2.0}x${f2.1})"
+                    best_pt = d1
+                }
+                let d2 = apply_matrix_rot_ccw(ccw1.clone(), f2.0, f2.1)
+                let sd2 = (uncover.crypto_lang.score_bigram_raw(d2.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+                tested += 1
+                if sd2 > best_sc {
+                    best_sc = sd2
+                    best_desc = "double_matrix_ccw_ccw(${f1.0}x${f1.1}->${f2.0}x${f2.1})"
+                    best_pt = d2
+                }
+            }
+        }
+    }
+
+    // 4. Columnar Transposition: exhaustive W = 2..min(6, max_w), plus hill-climbing W = 7..max_w
+    if fam == "all" || fam == "columnar" {
+        let ex_lim = if max_w < 6 { max_w } else { 6 }
+        for w in 2..(ex_lim + 1) {
+            if w >= n / 2 { break }
+            let perm: Vec<u64> = []
+            for i in 0..w { perm.push(i) }
+            while true {
+                let cand = decrypt_columnar(ct.clone(), perm.clone())
+                let sc = (uncover.crypto_lang.score_bigram_raw(cand.clone(), tbl.clone(), true).to_f64() / 100.0) / (n - 1).to_f64()
+                tested += 1
+                if sc > best_sc {
+                    best_sc = sc
+                    let pb = std.bytes.Bytes.new()
+                    pb.push_str("columnar(w=${w},perm=[")
+                    for pi in 0..w {
+                        if pi > 0 { pb.push_byte(',') }
+                        pb.push_u64(perm[pi])
+                    }
+                    pb.push_str("])")
+                    best_desc = pb.to_str() ?? "columnar"
+                    best_pt = cand
+                }
+                if !next_perm(mut perm) { break }
+            }
+        }
+        // Hill-climbing for wider columnar widths 7..max_w
+        if max_w >= 7 {
+            let rng = uncover.util.Rng.from_seed(42)
+            for w in 7..(max_w + 1) {
+                if w >= n / 2 { break }
+                for _ in 0..24u64 {
+                    let perm: Vec<u64> = []
+                    for i in 0..w { perm.push(i) }
+                    let si = w - 1
+                    while si > 0 {
+                        let j = rng.next_bound(si + 1)
+                        let tmp = perm[si]; perm[si] = perm[j]; perm[j] = tmp
+                        si -= 1
+                    }
+                    let cur_pt = decrypt_columnar(ct.clone(), perm.clone())
+                    let cur_sc = uncover.crypto_lang.score_bigram_raw(cur_pt, tbl.clone(), true)
+                    for _ in 0..120u64 {
+                        let a = rng.next_bound(w)
+                        let b = rng.next_bound(w)
+                        if a == b { continue }
+                        let tmp = perm[a]; perm[a] = perm[b]; perm[b] = tmp
+                        let cand = decrypt_columnar(ct.clone(), perm.clone())
+                        let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), true)
+                        tested += 1
+                        if sc >= cur_sc {
+                            cur_sc = sc
+                        } else {
+                            let rev = perm[a]; perm[a] = perm[b]; perm[b] = rev
+                        }
+                    }
+                    let fsc = (cur_sc.to_f64() / 100.0) / (n - 1).to_f64()
+                    if fsc > best_sc {
+                        best_sc = fsc
+                        let pb = std.bytes.Bytes.new()
+                        pb.push_str("columnar_hc(w=${w},perm=[")
+                        for pi in 0..w {
+                            if pi > 0 { pb.push_byte(',') }
+                            pb.push_u64(perm[pi])
+                        }
+                        pb.push_str("])")
+                        best_desc = pb.to_str() ?? "columnar_hc"
+                        best_pt = decrypt_columnar(ct.clone(), perm.clone())
+                    }
+                }
+            }
+        }
+    }
+
+    let verdict = if best_sc > base_sc + 0.70 && best_sc > -5.50 {
+        "TRANSPOSITION_PLAINTEXT_RECOVERED"
+    } else if best_sc > base_sc + 0.35 {
+        "TRANSPOSITION_CANDIDATE_NEEDS_VERIFY"
+    } else {
+        "NO_SIMPLE_TRANSPOSITION_FOUND"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"length\":")
+    b.push_u64(n)
+    b.push_str(",\"candidates_tested\":")
+    b.push_u64(tested)
+    b.push_str(",\"raw_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(base_sc, 4))
+    b.push_str(",\"best_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_sc, 4))
+    b.push_str(",\"best_transform\":")
+    uncover.util.push_json_str(mut b, best_desc)
+    b.push_str(",\"plaintext\":")
+    uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(best_pt))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher transpose-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M32: Tokenized Multi-Language Homophonic & Nomenclator SA Solver
+// ============================================================================
+pub fn solve_homophonic_core(
+    ids: Vec<u64>,
+    v_uniq: u64,
+    lang: str,
+    restarts: u64,
+    steps: u64,
+    pinned: Vec<i64>,
+    mut rng: uncover.util.Rng,
+) -> (f64, Vec<u8>, Vec<u8>) {
+    let n = ids.len()
+    let tbl = uncover.crypto_lang.build_bigram_table(lang.clone())
+    let uni = uncover.crypto_lang.lang_unigrams(lang.clone())
+    let l = uncover.util.to_lower_ascii(lang.clone())
+    let use_tri = l == "en" || l == "english" || l.is_empty()
+
+    // Cumulative unigram distribution for frequency-weighted homophone initialization
+    let cdf: Vec<f64> = []
+    let acc: f64 = 0.0
+    for u in uni {
+        acc += u
+        cdf.push(acc)
+    }
+
+    let best_raw: i64 = -999999999i64
+    let best_map: Vec<u8> = []
+    for _ in 0..v_uniq { best_map.push(0u8) }
+
+    // Precompute frequency-sorted target letters for clean mono initialization when v <= 26
+    let sorted_letters: Vec<u8> = []
+    let used_l: Vec<bool> = []
+    for _ in 0..26u64 { used_l.push(false) }
+    for _ in 0..26u64 {
+        let bl: u64 = 0
+        let bv: f64 = -1.0
+        for c in 0..26u64 {
+            if !used_l[c] && uni[c] > bv { bv = uni[c]; bl = c }
+        }
+        used_l[bl] = true
+        sorted_letters.push(bl.to_u8())
+    }
+
+    let is_mono = v_uniq <= 26
+
+    for _ in 0..restarts {
+        let smap: Vec<u8> = []
+        if is_mono {
+            // Bijective permutation of 26 letters
+            let perm: Vec<u8> = []
+            for k in 0..26u8 { perm.push(k) }
+            let i: u64 = 25
+            while i > 0 {
+                let j = rng.next_bound(i + 1)
+                let tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp
+                i -= 1
+            }
+            for s in 0..v_uniq {
+                if s < pinned.len() && pinned[s] >= 0i64 {
+                    smap.push(pinned[s].to_u8())
+                } else {
+                    smap.push(perm[s])
+                }
+            }
+        } else {
+            // Homophonic (many-to-1) initialization sampled proportional to target language frequencies
+            for s in 0..v_uniq {
+                if s < pinned.len() && pinned[s] >= 0i64 {
+                    smap.push(pinned[s].to_u8())
+                } else {
+                    let r = rng.next_f64() * acc
+                    let pick: u8 = 4u8
+                    for c in 0..26u64 {
+                        if r <= cdf[c] { pick = c.to_u8(); break }
+                    }
+                    smap.push(pick)
+                }
+            }
+        }
+
+        let plain: Vec<u8> = []
+        for id in ids { plain.push(smap[id]) }
+        let cur_sc = uncover.crypto_lang.score_bigram_raw(plain, tbl.clone(), use_tri)
+
+        let t0: f64 = 450.0
+        let t1: f64 = 12.0
+        for st in 0..steps {
+            let frac = st.to_f64() / steps.to_f64()
+            let temp = t0 * (1.0 - frac) + t1 * frac
+
+            if is_mono {
+                // Swap two symbols (or reassign unused letter)
+                let a = rng.next_bound(v_uniq)
+                if a < pinned.len() && pinned[a] >= 0i64 { continue }
+                let old_a = smap[a]
+                if rng.next_bound(4) == 0 {
+                    // Reassign to random letter not pinned
+                    let nl = rng.next_bound(26).to_u8()
+                    // Swap if nl currently held by another unpinned symbol
+                    let holder: i64 = -1i64
+                    for s in 0..v_uniq { if smap[s] == nl { holder = s.to_i64(); break } }
+                    if holder >= 0i64 && (holder.to_u64() < pinned.len() && pinned[holder.to_u64()] >= 0i64) { continue }
+                    smap[a] = nl
+                    if holder >= 0i64 { smap[holder.to_u64()] = old_a }
+                    let cand: Vec<u8> = []
+                    for id in ids { cand.push(smap[id]) }
+                    let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                    let diff = (sc - cur_sc).to_f64()
+                    let accept = diff >= 0.0 || (rng.next_f64() < std.f64.exp(diff / temp))
+                    if accept {
+                        cur_sc = sc
+                    } else {
+                        smap[a] = old_a
+                        if holder >= 0i64 { smap[holder.to_u64()] = nl }
+                    }
+                } else {
+                    let b = rng.next_bound(v_uniq)
+                    if a == b || (b < pinned.len() && pinned[b] >= 0i64) { continue }
+                    let old_b = smap[b]
+                    smap[a] = old_b
+                    smap[b] = old_a
+                    let cand: Vec<u8> = []
+                    for id in ids { cand.push(smap[id]) }
+                    let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                    let diff = (sc - cur_sc).to_f64()
+                    let accept = diff >= 0.0 || (rng.next_f64() < std.f64.exp(diff / temp))
+                    if accept {
+                        cur_sc = sc
+                    } else {
+                        smap[a] = old_a
+                        smap[b] = old_b
+                    }
+                }
+            } else {
+                // Homophonic move: either reassign symbol -> new letter (75%) or swap two symbols (25%)
+                let a = rng.next_bound(v_uniq)
+                if a < pinned.len() && pinned[a] >= 0i64 { continue }
+                let old_a = smap[a]
+                if rng.next_bound(4) != 0 {
+                    let nl = rng.next_bound(26).to_u8()
+                    if nl == old_a { continue }
+                    smap[a] = nl
+                    let cand: Vec<u8> = []
+                    for id in ids { cand.push(smap[id]) }
+                    let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                    let diff = (sc - cur_sc).to_f64()
+                    let accept = diff >= 0.0 || (rng.next_f64() < std.f64.exp(diff / temp))
+                    if accept {
+                        cur_sc = sc
+                    } else {
+                        smap[a] = old_a
+                    }
+                } else {
+                    let b = rng.next_bound(v_uniq)
+                    if a == b || (b < pinned.len() && pinned[b] >= 0i64) { continue }
+                    let old_b = smap[b]
+                    smap[a] = old_b
+                    smap[b] = old_a
+                    let cand: Vec<u8> = []
+                    for id in ids { cand.push(smap[id]) }
+                    let sc = uncover.crypto_lang.score_bigram_raw(cand, tbl.clone(), use_tri)
+                    let diff = (sc - cur_sc).to_f64()
+                    let accept = diff >= 0.0 || (rng.next_f64() < std.f64.exp(diff / temp))
+                    if accept {
+                        cur_sc = sc
+                    } else {
+                        smap[a] = old_a
+                        smap[b] = old_b
+                    }
+                }
+            }
+        }
+        if cur_sc > best_raw {
+            best_raw = cur_sc
+            best_map = smap
+        }
+    }
+
+    let decoded: Vec<u8> = []
+    for id in ids { decoded.push(best_map[id]) }
+    let per_ch = if n > 1 { (best_raw.to_f64() / 100.0) / (n - 1).to_f64() } else { -12.0 }
+    (per_ch, decoded, best_map)
+}
+
+pub fn cmd_homophonic_solve(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let tok_mode = p.get_or("--token-mode", "auto")
+    let lang = p.get_or("--lang", "en")
+    let restarts = uncover.util.parse_u64_or(p.get_or("--restarts", "14"), 14)
+    let steps = uncover.util.parse_u64_or(p.get_or("--steps", "3000"), 3000)
+    let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+    let cribs_spec = p.get_or("--cribs", "")
+
+    let (ids, vocab) = uncover.crypto_lang.tokenize_symbols(raw, tok_mode)
+    let n = ids.len()
+    let v_uniq = vocab.len()
+    if n < 24 {
+        return uncover.util.ok_result("ANALYSIS", "decipher homophonic-solve", uncover.util.pretty_json(
+            "{\"verdict\":\"STOP_BELOW_SOLVER_LENGTH_FLOOR\",\"length\":${n},\"unique_symbols\":${v_uniq},\"note\":\"Run uncover gate cipher first; need >=24 tokens.\"}"))
+    }
+
+    let pinned: Vec<i64> = []
+    for _ in 0..v_uniq { pinned.push(-1i64) }
+    let cribs = uncover.crypto_lang.parse_cribs(cribs_spec)
+    let crib_conflicts: u64 = 0
+    for pair in cribs {
+        if pair.0 < n {
+            let sid = ids[pair.0]
+            let pt = pair.1.to_i64()
+            if pinned[sid] == -1i64 {
+                pinned[sid] = pt
+            } else if pinned[sid] != pt {
+                crib_conflicts += 1
+            }
+        }
+    }
+
+    // Contact variety & hapax/nomenclator screen
+    let freq: Vec<u64> = []
+    for _ in 0..v_uniq { freq.push(0u64) }
+    for id in ids { freq[id] += 1 }
+    let hapax_syms: u64 = 0
+    for c in freq { if c == 1 { hapax_syms += 1 } }
+
+    let rng = uncover.util.Rng.from_seed(seed)
+    let (obs_sc, decoded, smap) = solve_homophonic_core(ids.clone(), v_uniq, lang.clone(), restarts, steps, pinned.clone(), mut rng)
+
+    // Shuffled null control
+    let shuf = ids.clone()
+    let si = shuf.len() - 1
+    while si > 0 {
+        let j = rng.next_bound(si + 1)
+        let tmp = shuf[si]; shuf[si] = shuf[j]; shuf[j] = tmp
+        si -= 1
+    }
+    let no_pin: Vec<i64> = []
+    for _ in 0..v_uniq { no_pin.push(-1i64) }
+    let (null_sc, _, _) = solve_homophonic_core(shuf, v_uniq, lang.clone(), 4, steps / 2, no_pin, mut rng)
+
+    let mult: Vec<u64> = []
+    for _ in 0..26u64 { mult.push(0u64) }
+    for ch in smap { mult[ch.to_u64()] += 1 }
+    let mb = std.bytes.Bytes.new()
+    mb.push_byte('{')
+    let first_m = true
+    for c in 0..26u64 {
+        if mult[c] > 0 {
+            if !first_m { mb.push_byte(',') }
+            let lb = std.bytes.Bytes.with_capacity(1)
+            lb.push_byte('A' + c.to_u8())
+            uncover.util.push_json_str(mut mb, lb.to_str() ?? "A")
+            mb.push_byte(':')
+            mb.push_u64(mult[c])
+            first_m = false
+        }
+    }
+    mb.push_byte('}')
+
+    let verdict = if obs_sc > null_sc + 0.55 && obs_sc > -5.60 {
+        "CANDIDATE_ABOVE_NULL_NEEDS_BLIND_HOLDOUT"
+    } else {
+        "INDISTINGUISHABLE_FROM_SHUFFLED_NULL"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"engine\":\"native_blood_llvm_sa_26x26\",\"lang\":")
+    uncover.util.push_json_str(mut b, lang)
+    b.push_str(",\"length\":")
+    b.push_u64(n)
+    b.push_str(",\"unique_symbols\":")
+    b.push_u64(v_uniq)
+    b.push_str(",\"hapax_symbols_possible_nomenclators\":")
+    b.push_u64(hapax_syms)
+    b.push_str(",\"crib_conflicts\":")
+    b.push_u64(crib_conflicts)
+    b.push_str(",\"observed_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(obs_sc, 4))
+    b.push_str(",\"shuffled_null_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(null_sc, 4))
+    b.push_str(",\"letter_homophone_multiplicity\":")
+    b.push_bytes(mb.view_of())
+    b.push_str(",\"candidate_plaintext\":")
+    uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(decoded))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher homophonic-solve", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M33: Book Cipher (Beale #2), Running-Key Corpus Scan & Polybius/ADFGVX/VIC
+// ============================================================================
+pub fn cmd_book_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let mode = uncover.util.to_lower_ascii(p.get_or("--mode", "book"))
+    let raw = read_cipher_input(p)
+
+    if mode == "book" {
+        let corpus_p = p.get_or("--corpus", "")
+        let corpus_txt = match uncover.util.read_text_opt(corpus_p) {
+            .Some(t) => t
+            .None => return uncover.util.err_result(2, "ANALYSIS", "decipher book-scan", "file_not_found", "user_input", true,
+                "Book corpus file not found: ${corpus_p}", "Pass --corpus book.txt --text \"115, 73, 24, ...\"")
+        }
+        let words = uncover.util.split_words_lower(corpus_txt)
+        let base_off = uncover.util.parse_u64_or(p.get_or("--one-based", "1"), 1)
+        // Parse integer indices from raw text (comma/space/newline separated)
+        let indices: Vec<u64> = []
+        let cur = std.bytes.Bytes.new()
+        for i in 0..raw.len() {
+            let c = raw.byte(i)
+            if c >= '0' && c <= '9' {
+                cur.push_byte(c)
+            } else if !cur.is_empty() {
+                indices.push(uncover.util.parse_u64_or(cur.to_str() ?? "0", 0))
+                cur.clear()
+            }
+        }
+        if !cur.is_empty() { indices.push(uncover.util.parse_u64_or(cur.to_str() ?? "0", 0)) }
+        if indices.is_empty() {
+            return uncover.util.err_result(2, "ANALYSIS", "decipher book-scan", "no_indices", "user_input", true,
+                "No numeric indices found in ciphertext.", "Provide numbers like \"115, 73, 24, 807\".")
+        }
+        let decoded: Vec<u8> = []
+        let out_of_range: u64 = 0
+        for idx_raw in indices {
+            if idx_raw < base_off { out_of_range += 1; continue }
+            let wi = idx_raw - base_off
+            if wi < words.len() {
+                let w = words[wi]
+                if !w.is_empty() {
+                    let c = w.byte(0)
+                    if c >= 'a' && c <= 'z' { decoded.push(c - 'a') }
+                }
+            } else {
+                out_of_range += 1
+            }
+        }
+        let sc = uncover.crypto_lang.score_text_per_char(decoded.clone(), "en")
+        let ic = uncover.crypto_lang.compute_ic(decoded.clone())
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":")
+        uncover.util.push_json_str(mut b, if sc > -5.50 && out_of_range == 0 { "BOOK_CIPHER_PLAINTEXT_RECOVERED" } else { "BOOK_CIPHER_DECODE_COMPLETE" })
+        b.push_str(",\"mode\":\"book\",\"corpus_words\":")
+        b.push_u64(words.len())
+        b.push_str(",\"indices_decoded\":")
+        b.push_u64(decoded.len())
+        b.push_str(",\"out_of_range\":")
+        b.push_u64(out_of_range)
+        b.push_str(",\"bigram_per_char\":")
+        b.push_str(uncover.util.fmt_f64(sc, 4))
+        b.push_str(",\"ic\":")
+        b.push_str(uncover.util.fmt_f64(ic, 5))
+        b.push_str(",\"plaintext\":")
+        uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(decoded))
+        b.push_byte('}')
+        return uncover.util.ok_result("ANALYSIS", "decipher book-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    if mode == "running-key" || mode == "rk" {
+        let corpus_p = p.get_or("--corpus", "")
+        let corpus_txt = match uncover.util.read_text_opt(corpus_p) {
+            .Some(t) => t
+            .None => return uncover.util.err_result(2, "ANALYSIS", "decipher book-scan", "file_not_found", "user_input", true,
+                "Running-key corpus file not found: ${corpus_p}", "Pass --corpus text.txt --text <cipher> --cribs pos:WORD")
+        }
+        let ct = uncover.crypto_lang.extract_alpha(raw)
+        let key_corp = uncover.crypto_lang.extract_alpha(corpus_txt)
+        let cribs = uncover.crypto_lang.parse_cribs(p.get_or("--cribs", ""))
+        if ct.len() < 12 || key_corp.len() < ct.len() || cribs.len() < 3 {
+            return uncover.util.err_result(2, "ANALYSIS", "decipher book-scan", "invalid_arguments", "user_input", true,
+                "Need ciphertext, longer --corpus, and --cribs (len>=3) for running-key scan.",
+                "Run `uncover schema decipher book-scan`.")
+        }
+        let min_hits = uncover.util.parse_u64_or(p.get_or("--min-hits", "${cribs.len()}"), cribs.len())
+        let hits: Vec<str> = []
+        let offsets = key_corp.len() - ct.len() + 1
+        let mnames: Vec<str> = ["vig", "beau", "varbeau"]
+        for off in 0..offsets {
+            for md in 0..3u64 {
+                let matched: u64 = 0
+                for pair in cribs {
+                    let pos = pair.0
+                    if pos >= ct.len() { continue }
+                    let c = ct[pos].to_u64()
+                    let k = key_corp[off + pos].to_u64()
+                    let pt = if md == 0 { (c + 26 - k) % 26 } else if md == 1 { (k + 26 - c) % 26 } else { (c + k) % 26 }
+                    if pt == pair.1.to_u64() { matched += 1 }
+                }
+                if matched >= min_hits && hits.len() < 10 {
+                    let dec: Vec<u8> = []
+                    for i in 0..ct.len() {
+                        let c = ct[i].to_u64()
+                        let k = key_corp[off + i].to_u64()
+                        let pt = if md == 0 { (c + 26 - k) % 26 } else if md == 1 { (k + 26 - c) % 26 } else { (c + k) % 26 }
+                        dec.push(pt.to_u8())
+                    }
+                    hits.push("offset=${off} mode=${mnames[md]} matches=${matched}/${cribs.len()} pt=${uncover.crypto_lang.alpha_to_str(dec)}")
+                }
+            }
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":")
+        uncover.util.push_json_str(mut b, if hits.is_empty() { "RUNNING_KEY_NOT_FOUND_IN_CORPUS" } else { "RUNNING_KEY_MATCH_FOUND" })
+        b.push_str(",\"mode\":\"running-key\",\"offsets_scanned\":")
+        b.push_u64(offsets)
+        b.push_str(",\"modes_checked\":3,\"hits\":")
+        b.push_str(uncover.util.json_str_array(hits))
+        b.push_byte('}')
+        return uncover.util.ok_result("ANALYSIS", "decipher book-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    // Mode: polybius / adfgvx / checkerboard structural fractionation diagnostics
+    let (ids, vocab) = uncover.crypto_lang.tokenize_symbols(raw.clone(), "char")
+    let n = ids.len()
+    let even_pairs = n / 2
+    let pair_set: Set<u64> = Set.new()
+    for i in 0..even_pairs {
+        let _ = pair_set.insert(ids[2 * i] * 1000u64 + ids[2 * i + 1])
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"FRACTIONATION_DIAGNOSTIC_COMPLETE\",\"mode\":")
+    uncover.util.push_json_str(mut b, mode)
+    b.push_str(",\"symbol_count\":")
+    b.push_u64(n)
+    b.push_str(",\"unique_base_symbols\":")
+    b.push_u64(vocab.len())
+    b.push_str(",\"even_length\":")
+    b.push_str(if n % 2 == 0 { "true" } else { "false" })
+    b.push_str(",\"distinct_aligned_digraphs\":")
+    b.push_u64(pair_set.len())
+    b.push_str(",\"polybius_5x5_compatible\":")
+    b.push_str(if n % 2 == 0 && vocab.len() <= 5 && pair_set.len() <= 25 { "true" } else { "false" })
+    b.push_str(",\"adfgvx_6x6_compatible\":")
+    b.push_str(if n % 2 == 0 && vocab.len() <= 6 && pair_set.len() <= 36 { "true" } else { "false" })
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher book-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M34: Automated Matched M10 Positive-Control Benchmark Harness
+// ============================================================================
+priv fn sample_english_prose() -> str {
+    "BETWEEN SUBTLE SHADING AND THE ABSENCE OF LIGHT LIES THE NUANCE OF IQLUSION IT WAS TOTALLY INVISIBLE HOWS THAT POSSIBLE THEY USED THE EARTHS MAGNETIC FIELD THE INFORMATION WAS GATHERED AND TRANSMITTED UNDERGROUND TO AN UNKNOWN LOCATION SLOWLY DESPERATELY SLOWLY THE REMAINS OF PASSAGE DEBRIS THAT ENCUMBERED THE LOWER PART OF THE DOORWAY WAS REMOVED WITH TREMBLING HANDS I MADE A TINY BREACH IN THE UPPER LEFT HAND CORNER"
+}
+
+priv fn char_accuracy(a: Vec<u8>, b: Vec<u8>) -> f64 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    if n == 0 { return 0.0 }
+    let ok: u64 = 0
+    for i in 0..n { if a[i] == b[i] { ok += 1 } }
+    ok.to_f64() / n.to_f64()
+}
+
+pub fn cmd_m10_control(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let fam = uncover.util.to_lower_ascii(p.get_or("--family", "all"))
+    let len_req = uncover.util.parse_u64_or(p.get_or("--length", "180"), 180)
+    let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+    let prose = uncover.crypto_lang.extract_alpha(sample_english_prose())
+    let n = if len_req < 60 { 60 } else if len_req > prose.len() { prose.len() } else { len_req }
+    let pt: Vec<u8> = []
+    for i in 0..n { pt.push(prose[i]) }
+
+    let rng = uncover.util.Rng.from_seed(seed)
+    let results: Vec<(str, bool, str)> = []
+
+    // 1. Vigenere / Quagmire III (KRYPTOS alphabet, key PALIMPSEST)
+    if fam == "all" || fam == "vigenere" || fam == "quagmire3" {
+        let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+        let key_w = uncover.crypto_lang.extract_alpha("PALIMPSEST")
+        let ct: Vec<u8> = []
+        for i in 0..n {
+            let pi = inv[pt[i].to_u64()].to_u64()
+            let ki = inv[key_w[i % key_w.len()].to_u64()].to_u64()
+            ct.push(fwd[(pi + ki) % 26])
+        }
+        let (_, dec, sc) = uncover.crypto_algebra.solve_poly_fixed(ct, key_w.len(), 0, fwd, inv, "en")
+        let acc = char_accuracy(pt.clone(), dec)
+        results.push(("quagmire3_kryptos_p10", acc >= 0.98, "accuracy=${uncover.util.fmt_f64(acc, 4)} bg=${uncover.util.fmt_f64(sc, 3)}"))
+    }
+
+    // 2. Beaufort (AZ, key ABSCISSA)
+    if fam == "all" || fam == "beaufort" {
+        let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet("AZ")
+        let key_w = uncover.crypto_lang.extract_alpha("ABSCISSA")
+        let ct: Vec<u8> = []
+        for i in 0..n {
+            let pi = pt[i].to_u64()
+            let ki = key_w[i % key_w.len()].to_u64()
+            ct.push(((ki + 26 - pi) % 26).to_u8())
+        }
+        let (_, dec, sc) = uncover.crypto_algebra.solve_poly_fixed(ct, key_w.len(), 1, fwd, inv, "en")
+        let acc = char_accuracy(pt.clone(), dec)
+        results.push(("beaufort_az_p8", acc >= 0.98, "accuracy=${uncover.util.fmt_f64(acc, 4)} bg=${uncover.util.fmt_f64(sc, 3)}"))
+    }
+
+    // 3. Ciphertext Autokey (CTAK, L=8, indicator d=7, KA alphabet!)
+    if fam == "all" || fam == "ctak" {
+        let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+        let primer = uncover.crypto_lang.extract_alpha("BERLINXX")
+        let ct: Vec<u8> = []
+        let ct_idx: Vec<u64> = []
+        let d: u64 = 7
+        for i in 0..n {
+            let pi = inv[pt[i].to_u64()].to_u64()
+            let ki = if i < 8 { inv[primer[i].to_u64()].to_u64() } else { ct_idx[i - 8] }
+            let ci = (pi + ki + 26 - d) % 26
+            ct_idx.push(ci)
+            ct.push(fwd[ci])
+        }
+        let ct_s = uncover.crypto_lang.alpha_to_str(ct)
+        let r = uncover.crypto_algebra.cmd_autokey_scan(["--text", ct_s, "--alphabet", "KRYPTOS", "--max-lag", "12"])
+        let pass = r.exit_code == 0 && r.json.contains("L=8") && r.json.contains("d=7")
+        results.push(("ctak_ka_L8_d7_blind", pass, "recovered L=8 d=7 blind"))
+    }
+
+    // 4. Columnar Transposition (W=5)
+    if fam == "all" || fam == "columnar" {
+        let perm: Vec<u64> = [3, 0, 4, 1, 2]
+        let w: u64 = 5
+        let ct: Vec<u8> = []
+        for k in 0..w {
+            let c = perm[k]
+            let idx = c
+            while idx < n { ct.push(pt[idx]); idx += w }
+        }
+        let r = uncover.crypto_transp_hom.cmd_transpose_scan(["--text", uncover.crypto_lang.alpha_to_str(ct), "--families", "columnar", "--max-width", "6"])
+        let pass = r.exit_code == 0 && r.json.contains("BETWEEN")
+        results.push(("columnar_w5_exact", pass, "recovered exact W=5 columnar plaintext"))
+    }
+
+    // 5. Kryptos K3-style Double Matrix Rotation (12x15 -> 18x10, N=180)
+    if fam == "all" || fam == "k3-matrix" {
+        let n180: u64 = 180
+        let pt180: Vec<u8> = []
+        for i in 0..n180 { pt180.push(prose[i]) }
+        // Encrypt by two CCW rotations -> decrypt by two CW rotations!
+        let c1 = apply_matrix_rot_ccw(pt180.clone(), 12, 15)
+        let c2 = apply_matrix_rot_ccw(c1, 18, 10)
+        let r = cmd_transpose_scan(["--text", uncover.crypto_lang.alpha_to_str(c2), "--families", "matrix"])
+        let pass = r.exit_code == 0 && r.json.contains("BETWEEN")
+        results.push(("k3_double_matrix_rotation", pass, "recovered double matrix rotation blind"))
+    }
+
+    // 6. Monoalphabetic Simulated Annealing (26! random permutation)
+    if fam == "all" || fam == "mono" {
+        let sub: Vec<u8> = []
+        for k in 0..26u8 { sub.push(k) }
+        let i: u64 = 25
+        while i > 0 {
+            let j = rng.next_bound(i + 1)
+            let tmp = sub[i]; sub[i] = sub[j]; sub[j] = tmp
+            i -= 1
+        }
+        let ids: Vec<u64> = []
+        for ch in pt { ids.push(sub[ch.to_u64()].to_u64()) }
+        let no_pin: Vec<i64> = []
+        for _ in 0..26u64 { no_pin.push(-1i64) }
+        let (sc, dec, _) = solve_homophonic_core(ids, 26, "en", 16, 4000, no_pin, mut rng)
+        let acc = char_accuracy(pt.clone(), dec)
+        results.push(("mono_26fact_sa", acc >= 0.85, "accuracy=${uncover.util.fmt_f64(acc, 4)} bg=${uncover.util.fmt_f64(sc, 3)}"))
+    }
+
+    // 7. VENONA-style Key-Reuse Depth Detection + Crib Drag
+    if fam == "all" || fam == "depth" {
+        let half = prose.len() / 2
+        let m1: Vec<u8> = []
+        let m2: Vec<u8> = []
+        for i in 0..120u64 {
+            m1.push(prose[i])
+            m2.push(prose[half + i])
+        }
+        let c1: Vec<u8> = []
+        let c2: Vec<u8> = []
+        for i in 0..120u64 {
+            let otp = rng.next_bound(26)
+            c1.push(((m1[i].to_u64() + otp) % 26).to_u8())
+            c2.push(((m2[i].to_u64() + otp) % 26).to_u8())
+        }
+        let r = uncover.crypto_algebra.cmd_depth_attack([
+            "--c1", uncover.crypto_lang.alpha_to_str(c1),
+            "--c2", uncover.crypto_lang.alpha_to_str(c2),
+            "--crib", "SUBTLESHADING",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("KEY_REUSE_IN_DEPTH_DETECTED")
+        results.push(("venona_depth_reuse", pass, "detected exact OTP key reuse in depth"))
+    }
+
+    let passed: u64 = 0
+    let rb = std.bytes.Bytes.new()
+    rb.push_byte('[')
+    for i in 0..results.len() {
+        if i > 0 { rb.push_byte(',') }
+        if results[i].1 { passed += 1 }
+        rb.push_str("{\"control\":")
+        uncover.util.push_json_str(mut rb, results[i].0)
+        rb.push_str(",\"passed\":")
+        rb.push_str(if results[i].1 { "true" } else { "false" })
+        rb.push_str(",\"detail\":")
+        uncover.util.push_json_str(mut rb, results[i].2)
+        rb.push_byte('}')
+    }
+    rb.push_byte(']')
+
+    let all_ok = passed == results.len() && !results.is_empty()
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, if all_ok { "M10_ALL_POSITIVE_CONTROLS_PASSED" } else { "M10_CONTROL_FAILURE_DO_NOT_TRUST_NEGATIVES" })
+    b.push_str(",\"passed\":")
+    b.push_u64(passed)
+    b.push_str(",\"total\":")
+    b.push_u64(results.len())
+    b.push_str(",\"seed\":")
+    b.push_u64(seed)
+    b.push_str(",\"controls\":")
+    b.push_bytes(rb.view_of())
+    b.push_byte('}')
+    uncover.util.code_result(if all_ok { 0 } else { 1 }, "ANALYSIS", "decipher m10-control", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

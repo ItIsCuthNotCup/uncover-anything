@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "uncover-anything",
-      "description": "Zero-MCP pure Blood native CLI & agent skill for artifact forensics, decipherment, historical integrity, ACH adjudication, archive mining, and Lean 4 auditing.",
+      "description": "Zero-MCP pure Blood native CLI & agent skill (v5.0, 37 methods M01-M37) for artifact forensics, historical cryptanalysis (Kryptos/Enigma/Z340/nomenclators), redaction & shredded-strip audits, historical integrity, ACH adjudication, archive mining, and Lean 4 auditing.",
       "source": "./",
       "category": "research"
     }

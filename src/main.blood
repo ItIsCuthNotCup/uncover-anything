@@ -29,11 +29,14 @@ fn usage_text() -> str {
     b.push_str("Domain groups (run `uncover schema <group> <subcmd>`):\n")
     b.push_str("  gate                cipher | script | cross-modal\n")
     b.push_str("  decipher            ground | fragment-join | visual-join | audit-ledger | verify-calendar |\n")
-    b.push_str("                      algebraic-crib | geometry-anomalies | initialism-bayes | calibrated-solve\n")
+    b.push_str("                      algebraic-crib | geometry-anomalies | initialism-bayes | calibrated-solve |\n")
+    b.push_str("                      classify | kasiski | poly-solve | quagmire-elim | autokey-scan | modular-tower |\n")
+    b.push_str("                      crib-drag | depth-attack | transpose-scan | homophonic-solve | book-scan |\n")
+    b.push_str("                      enigma-scan | m10-control\n")
     b.push_str("  graph               link | ingest | query-as-of | temporal-components | detect-contradictions\n")
     b.push_str("  forensics           collate | csv-profile | benford | stylometry-attribute | stylometry-rolling |\n")
     b.push_str("                      map-cluster | rossmo-cgt | graph-centrality | video-gravity | video-dual-drop |\n")
-    b.push_str("                      solar-chronolocate | material-dating | image-audit\n")
+    b.push_str("                      solar-chronolocate | material-dating | image-audit | redaction-fit | strip-reassemble\n")
     b.push_str("  science             fade-screen | control-positions | field-census | period-sweep | dust-energy-balance\n")
     b.push_str("  math                eval | verify-identity | lll-relation | hunt-counterexample | audit-lean\n")
     b.push_str("  integrity           source-lineage | claim-registry | originality-audit | adversarial-review | full-audit\n")
@@ -269,6 +272,15 @@ pub fn run_selftest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs
         foren_ok = pdf_r.exit_code == 0 && pdf_r.json.contains("\"eof_marker_count\": 2") && lean_r.exit_code != 0 && lean_r.json.contains("FAIL_TAINTED_LEAN_PROOF")
     }
     checks.push(("pdf_inspect_and_lean_audit", foren_ok, "PDF incremental update + Lean sorry detection"))
+
+    // 9. v5.0 Historical cryptanalysis check: Kryptos K4 2-adic tower & exact 26! Quagmire I elimination
+    let k4 = "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR"
+    let k4_cribs = "21:EASTNORTHEAST,63:BERLINCLOCK"
+    let mt_r = uncover.crypto_diag.cmd_modular_tower(["--text", k4.clone(), "--cribs", k4_cribs.clone(), "--draws", "200", "--seed", "42"])
+    let qe_r = uncover.crypto_algebra.cmd_quagmire_elim(["--text", k4, "--cribs", k4_cribs, "--max-period", "16"])
+    let crypto_v5_ok = mt_r.exit_code == 0 && mt_r.json.contains("\"best_2adic_slope_b\": 7")
+        && qe_r.exit_code == 0 && qe_r.json.contains("EXACT_ALGEBRAIC_ELIMINATION_COMPLETE")
+    checks.push(("v5_crypto_k4_tower_and_26fact_elim", crypto_v5_ok, "K4 (C+7i) mod 2^k tower + exact 26! Quagmire I proof"))
 
     let all_pass = true
     let passed_n: u64 = 0

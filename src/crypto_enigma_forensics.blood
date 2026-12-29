@@ -1,0 +1,733 @@
+namespace uncover.crypto_enigma_forensics
+
+// Frontier-AI & WWII Breakthrough Extensions (v5.0.0):
+//   M35: decipher enigma-scan         — Authentic 3-Rotor Enigma I/M3 Simulator & Rotor-Position Crib/IC Cracker
+//   M36: forensics redaction-fit      — Redaction Box Width & Candidate-Multiplicity Anti-Hallucination Auditor
+//   M37: forensics strip-reassemble   — Shredded Document Vertical-Strip Reassembler (Bigram Junction TSP)
+
+// ============================================================================
+// M35: Authentic Historical 3-Rotor Enigma I / M3 (Rotors I-V, UKW-B/C, Double-Step)
+// ============================================================================
+priv fn rotor_wiring_str(id: u64) -> str {
+    if id == 1 { return "EKMFLGDQVZNTOWYHXUSPAIBRCJ" } // Rotor I   (notch Q=16)
+    if id == 2 { return "AJDKSIRUXBLHWTMCQGZNPYFVOE" } // Rotor II  (notch E=4)
+    if id == 3 { return "BDFHJLCPRTXVZNYEIWGAKMUSQO" } // Rotor III (notch V=21)
+    if id == 4 { return "ESOVPZJAYQUIRHXLNFTGKDCMWB" } // Rotor IV  (notch J=9)
+    "VZBRGITYUPSDNHLXAWMJQOFECK"                     // Rotor V   (notch Z=25)
+}
+
+priv fn rotor_notch(id: u64) -> u64 {
+    if id == 1 { return 16u64 } // Q
+    if id == 2 { return 4u64 }  // E
+    if id == 3 { return 21u64 } // V
+    if id == 4 { return 9u64 }  // J
+    25u64                       // Z
+}
+
+priv fn reflector_str(name: str) -> str {
+    let up = uncover.util.to_upper_ascii(name.trim())
+    if up == "C" || up == "UKW-C" {
+        return "FVPJIAOYEDRZXWGCTKUQSBNMHL"
+    }
+    "YRUHQSLDPXNGOKMIEBFZCWVJAT" // UKW-B default
+}
+
+priv fn build_perm_fwd_inv(w: str) -> (Vec<u64>, Vec<u64>) {
+    let fwd: Vec<u64> = []
+    let inv: Vec<u64> = []
+    for _ in 0..26u64 { inv.push(0u64) }
+    for i in 0..26u64 {
+        let v = (w.byte(i) - 'A').to_u64()
+        fwd.push(v)
+        inv[v] = i
+    }
+    (fwd, inv)
+}
+
+priv fn parse_plugboard(spec: str) -> Vec<u64> {
+    let pb: Vec<u64> = []
+    for i in 0..26u64 { pb.push(i) }
+    let up = uncover.util.to_upper_ascii(spec.trim())
+    if up.is_empty() { return pb }
+    for tok in up.split(" ") {
+        let s = tok.trim()
+        if s.len() == 2 {
+            let a = s.byte(0)
+            let b = s.byte(1)
+            if a >= 'A' && a <= 'Z' && b >= 'A' && b <= 'Z' {
+                let ia = (a - 'A').to_u64()
+                let ib = (b - 'A').to_u64()
+                if ia != ib && pb[ia] == ia && pb[ib] == ib {
+                    pb[ia] = ib
+                    pb[ib] = ia
+                }
+            }
+        }
+    }
+    pb
+}
+
+pub fn enigma_run(
+    input: Vec<u8>,
+    r_left: u64,
+    r_mid: u64,
+    r_right: u64,
+    p_l_in: u64,
+    p_m_in: u64,
+    p_r_in: u64,
+    refl_name: str,
+    pb: Vec<u64>,
+) -> Vec<u8> {
+    let (fl, il) = build_perm_fwd_inv(rotor_wiring_str(r_left))
+    let (fm, im) = build_perm_fwd_inv(rotor_wiring_str(r_mid))
+    let (fr, ir) = build_perm_fwd_inv(rotor_wiring_str(r_right))
+    let (ukw, _) = build_perm_fwd_inv(reflector_str(refl_name))
+    let nm = rotor_notch(r_mid)
+    let nr = rotor_notch(r_right)
+
+    let pl = p_l_in % 26
+    let pm = p_m_in % 26
+    let pr = p_r_in % 26
+    let out: Vec<u8> = []
+
+    for ch in input {
+        // Authentic Enigma double-stepping!
+        let mid_at_notch = pm == nm
+        let right_at_notch = pr == nr
+        if mid_at_notch {
+            pl = (pl + 1) % 26
+            pm = (pm + 1) % 26
+        } else if right_at_notch {
+            pm = (pm + 1) % 26
+        }
+        pr = (pr + 1) % 26
+
+        let x = pb[ch.to_u64()]
+        // Forward right -> mid -> left
+        x = (fr[(x + pr) % 26] + 26 - pr) % 26
+        x = (fm[(x + pm) % 26] + 26 - pm) % 26
+        x = (fl[(x + pl) % 26] + 26 - pl) % 26
+        // Reflector
+        x = ukw[x]
+        // Backward left -> mid -> right
+        x = (il[(x + pl) % 26] + 26 - pl) % 26
+        x = (im[(x + pm) % 26] + 26 - pm) % 26
+        x = (ir[(x + pr) % 26] + 26 - pr) % 26
+        x = pb[x]
+        out.push(x.to_u8())
+    }
+    out
+}
+
+priv fn parse_rotor_triple(spec: str) -> Vec<(u64, u64, u64)> {
+    let s = uncover.util.to_lower_ascii(spec.trim())
+    if s == "all" {
+        let out: Vec<(u64, u64, u64)> = []
+        for a in 1..6u64 {
+            for b in 1..6u64 {
+                if b == a { continue }
+                for c in 1..6u64 {
+                    if c == a || c == b { continue }
+                    out.push((a, b, c))
+                }
+            }
+        }
+        return out
+    }
+    let parts = s.split("-")
+    if parts.len() == 3 {
+        let a = uncover.util.parse_u64_or(parts[0], 1)
+        let b = uncover.util.parse_u64_or(parts[1], 2)
+        let c = uncover.util.parse_u64_or(parts[2], 3)
+        if a >= 1 && a <= 5 && b >= 1 && b <= 5 && c >= 1 && c <= 5 {
+            return [(a, b, c)]
+        }
+    }
+    [(1u64, 2u64, 3u64)]
+}
+
+pub fn cmd_enigma_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--encrypt"])
+    let raw = p.get_or("--text", p.get_or("--ciphertext", ""))
+    let inp = p.get_or("--input", "")
+    if raw.is_empty() && !inp.is_empty() { raw = uncover.util.read_text_or(inp, "") }
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    if ct.len() < 8 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher enigma-scan", "too_short", "user_input", true,
+            "Need at least 8 alphabetic characters.", "Run `uncover schema decipher enigma-scan`.")
+    }
+    let refl = p.get_or("--reflector", "B")
+    let pb = parse_plugboard(p.get_or("--plugs", ""))
+    let rotor_spec = p.get_or("--rotors", "1-2-3")
+
+    // Helper encrypt/decrypt mode when --pos ABC is explicitly provided with --encrypt
+    if p.has("--encrypt") {
+        let pos_s = uncover.util.to_upper_ascii(p.get_or("--pos", "AAA"))
+        let pl: u64 = if pos_s.len() >= 1 { (pos_s.byte(0) - 'A').to_u64() } else { 0 }
+        let pm: u64 = if pos_s.len() >= 2 { (pos_s.byte(1) - 'A').to_u64() } else { 0 }
+        let pr: u64 = if pos_s.len() >= 3 { (pos_s.byte(2) - 'A').to_u64() } else { 0 }
+        let triples = parse_rotor_triple(rotor_spec.clone())
+        let tr = triples[0]
+        let out = enigma_run(ct, tr.0, tr.1, tr.2, pl, pm, pr, refl.clone(), pb)
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":\"ENIGMA_TRANSFORM_COMPLETE\",\"rotors\":\"${tr.0}-${tr.1}-${tr.2}\",\"pos\":")
+        uncover.util.push_json_str(mut b, pos_s)
+        b.push_str(",\"reflector\":")
+        uncover.util.push_json_str(mut b, refl)
+        b.push_str(",\"output\":")
+        uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(out))
+        b.push_byte('}')
+        return uncover.util.ok_result("ANALYSIS", "decipher enigma-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    let crib = uncover.crypto_lang.extract_alpha(p.get_or("--crib", ""))
+    let crib_pos_arg = p.get_or("--crib-pos", "")
+    let has_fixed_pos = !crib_pos_arg.is_empty()
+    let fixed_pos = uncover.util.parse_u64_or(crib_pos_arg, 0)
+    let triples = parse_rotor_triple(rotor_spec.clone())
+
+    // Fast fixed-point filter first if crib is given!
+    let valid_crib_offsets: Vec<u64> = []
+    if crib.len() >= 4 && ct.len() >= crib.len() {
+        let start_o: u64 = if has_fixed_pos { fixed_pos } else { 0 }
+        let end_o: u64 = if has_fixed_pos { fixed_pos + 1 } else { ct.len() - crib.len() + 1 }
+        for off in start_o..end_o {
+            if off + crib.len() > ct.len() { break }
+            let fp = false
+            for j in 0..crib.len() {
+                if ct[off + j] == crib[j] { fp = true; break }
+            }
+            if !fp { valid_crib_offsets.push(off) }
+        }
+        if valid_crib_offsets.is_empty() {
+            let b = std.bytes.Bytes.new()
+            b.push_str("{\"verdict\":\"ENIGMA_REFLECTOR_IMPOSSIBLE_FIXED_POINT_VIOLATION\",\"crib\":")
+            uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(crib))
+            b.push_str(",\"valid_no_fixed_point_offsets\":0,\"note\":\"Every candidate offset has C_i == P_i, which a reflector Enigma can never produce.\"}")
+            return uncover.util.ok_result("ANALYSIS", "decipher enigma-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+        }
+    }
+
+    let tbl = uncover.crypto_lang.en_bigram_table()
+    let tested: u64 = 0
+    let best_sc: f64 = -99.0
+    let best_rotors = ""
+    let best_pos = "AAA"
+    let best_pt = ""
+    let exact_crib_hit = false
+
+    for tr in triples {
+        let (fl, il) = build_perm_fwd_inv(rotor_wiring_str(tr.0))
+        let (fm, im) = build_perm_fwd_inv(rotor_wiring_str(tr.1))
+        let (fr, ir) = build_perm_fwd_inv(rotor_wiring_str(tr.2))
+        let (ukw, _) = build_perm_fwd_inv(reflector_str(refl.clone()))
+        let nm = rotor_notch(tr.1)
+        let nr = rotor_notch(tr.2)
+
+        for pl0 in 0..26u64 {
+            for pm0 in 0..26u64 {
+                for pr0 in 0..26u64 {
+                    tested += 1
+                    // Fast path when crib is supplied: check first crib match before scoring full text!
+                    if !valid_crib_offsets.is_empty() {
+                        let pl = pl0
+                        let pm = pm0
+                        let pr = pr0
+                        let matched_any = false
+                        // Only decrypt up to max_needed if single fixed_pos, else full message
+                        let limit = if has_fixed_pos { fixed_pos + crib.len() } else { ct.len() }
+                        let dec: Vec<u8> = []
+                        let early_fail = false
+                        for idx in 0..limit {
+                            let mid_n = pm == nm
+                            let rig_n = pr == nr
+                            if mid_n { pl = (pl + 1) % 26; pm = (pm + 1) % 26 }
+                            else if rig_n { pm = (pm + 1) % 26 }
+                            pr = (pr + 1) % 26
+                            let x = pb[ct[idx].to_u64()]
+                            x = (fr[(x + pr) % 26] + 26 - pr) % 26
+                            x = (fm[(x + pm) % 26] + 26 - pm) % 26
+                            x = (fl[(x + pl) % 26] + 26 - pl) % 26
+                            x = ukw[x]
+                            x = (il[(x + pl) % 26] + 26 - pl) % 26
+                            x = (im[(x + pm) % 26] + 26 - pm) % 26
+                            x = (ir[(x + pr) % 26] + 26 - pr) % 26
+                            x = pb[x]
+                            let ch_u8 = x.to_u8()
+                            if has_fixed_pos && idx >= fixed_pos {
+                                if ch_u8 != crib[idx - fixed_pos] { early_fail = true; break }
+                            }
+                            dec.push(ch_u8)
+                        }
+                        if early_fail { continue }
+                        if has_fixed_pos {
+                            matched_any = true
+                        } else {
+                            for off in valid_crib_offsets {
+                                let ok = true
+                                for j in 0..crib.len() {
+                                    if dec[off + j] != crib[j] { ok = false; break }
+                                }
+                                if ok { matched_any = true; break }
+                            }
+                        }
+                        if matched_any {
+                            let full = enigma_run(ct.clone(), tr.0, tr.1, tr.2, pl0, pm0, pr0, refl.clone(), pb.clone())
+                            let sc = (uncover.crypto_lang.score_bigram_raw(full.clone(), tbl.clone(), true).to_f64() / 100.0) / (full.len() - 1).to_f64()
+                            if sc > best_sc || !exact_crib_hit {
+                                exact_crib_hit = true
+                                best_sc = sc
+                                best_rotors = "${tr.0}-${tr.1}-${tr.2}"
+                                let pb_s = std.bytes.Bytes.with_capacity(3)
+                                pb_s.push_byte('A' + pl0.to_u8())
+                                pb_s.push_byte('A' + pm0.to_u8())
+                                pb_s.push_byte('A' + pr0.to_u8())
+                                best_pos = pb_s.to_str() ?? "AAA"
+                                best_pt = uncover.crypto_lang.alpha_to_str(full)
+                            }
+                        }
+                    } else {
+                        // Ciphertext-only IC pre-filter -> full bigram check
+                        let pl = pl0
+                        let pm = pm0
+                        let pr = pr0
+                        let cnt: Vec<u64> = []
+                        for _ in 0..26u64 { cnt.push(0u64) }
+                        let dec: Vec<u8> = []
+                        for idx in 0..ct.len() {
+                            let mid_n = pm == nm
+                            let rig_n = pr == nr
+                            if mid_n { pl = (pl + 1) % 26; pm = (pm + 1) % 26 }
+                            else if rig_n { pm = (pm + 1) % 26 }
+                            pr = (pr + 1) % 26
+                            let x = pb[ct[idx].to_u64()]
+                            x = (fr[(x + pr) % 26] + 26 - pr) % 26
+                            x = (fm[(x + pm) % 26] + 26 - pm) % 26
+                            x = (fl[(x + pl) % 26] + 26 - pl) % 26
+                            x = ukw[x]
+                            x = (il[(x + pl) % 26] + 26 - pl) % 26
+                            x = (im[(x + pm) % 26] + 26 - pm) % 26
+                            x = (ir[(x + pr) % 26] + 26 - pr) % 26
+                            x = pb[x]
+                            cnt[x] += 1
+                            dec.push(x.to_u8())
+                        }
+                        let sp: u64 = 0
+                        for c in cnt { sp += c * (if c > 0 { c - 1 } else { 0 }) }
+                        let ic = sp.to_f64() / (ct.len().to_f64() * (ct.len() - 1).to_f64())
+                        if ic >= 0.056 {
+                            let sc = (uncover.crypto_lang.score_bigram_raw(dec.clone(), tbl.clone(), true).to_f64() / 100.0) / (dec.len() - 1).to_f64()
+                            if sc > best_sc {
+                                best_sc = sc
+                                best_rotors = "${tr.0}-${tr.1}-${tr.2}"
+                                let pb_s = std.bytes.Bytes.with_capacity(3)
+                                pb_s.push_byte('A' + pl0.to_u8())
+                                pb_s.push_byte('A' + pm0.to_u8())
+                                pb_s.push_byte('A' + pr0.to_u8())
+                                best_pos = pb_s.to_str() ?? "AAA"
+                                best_pt = uncover.crypto_lang.alpha_to_str(dec)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let verdict = if exact_crib_hit || best_sc > -5.45 {
+        "ENIGMA_SETTINGS_RECOVERED"
+    } else {
+        "NO_ENIGMA_MATCH_IN_SEARCHED_ROTORS"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"reflector\":")
+    uncover.util.push_json_str(mut b, refl)
+    b.push_str(",\"positions_tested\":")
+    b.push_u64(tested)
+    b.push_str(",\"exact_crib_match\":")
+    b.push_str(if exact_crib_hit { "true" } else { "false" })
+    b.push_str(",\"best_rotors\":")
+    uncover.util.push_json_str(mut b, best_rotors)
+    b.push_str(",\"best_pos\":")
+    uncover.util.push_json_str(mut b, best_pos)
+    b.push_str(",\"best_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(best_sc, 4))
+    b.push_str(",\"plaintext\":")
+    uncover.util.push_json_str(mut b, best_pt)
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher enigma-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M36: Redaction Box Width & Candidate-Multiplicity Anti-Hallucination Auditor
+// ============================================================================
+priv fn prop_char_width_em(c: u8) -> f64 {
+    // Standard proportional sans-serif (Helvetica/Arial) relative advance widths in em units
+    if c == ' ' { return 0.28 }
+    if c == 'i' || c == 'l' || c == 'I' || c == '.' || c == ',' || c == '!' || c == ':' || c == ';' || c == '\'' { return 0.28 }
+    if c == 'j' || c == 't' || c == 'f' || c == 'r' || c == '-' { return 0.34 }
+    if c == 'm' || c == 'w' || c == 'W' || c == 'M' { return 0.84 }
+    if c >= 'A' && c <= 'Z' {
+        if c == 'Q' || c == 'O' || c == 'G' || c == 'D' || c == 'H' || c == 'N' || c == 'U' { return 0.72 }
+        if c == 'J' || c == 'L' { return 0.54 }
+        return 0.66
+    }
+    if c >= 'a' && c <= 'z' { return 0.55 }
+    if c >= '0' && c <= '9' { return 0.56 }
+    0.55
+}
+
+priv fn measure_text_width(s: str, font_px: f64, is_mono: bool) -> f64 {
+    if is_mono {
+        return s.len().to_f64() * (font_px * 0.60)
+    }
+    let em: f64 = 0.0
+    for i in 0..s.len() {
+        em += prop_char_width_em(s.byte(i))
+    }
+    em * font_px
+}
+
+pub fn cmd_redaction_fit(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
+    let p = uncover.util.parse_args(argv, ["--mono"])
+    let width_px_s = p.get_or("--width-px", "")
+    let chars_s = p.get_or("--chars", "")
+    let font_px = uncover.util.parse_f64_clean(p.get_or("--font-size", "12.0")) ?? 12.0
+    let is_mono = p.has("--mono") || uncover.util.to_lower_ascii(p.get_or("--font-type", "proportional")) == "mono"
+    let tol_px = uncover.util.parse_f64_clean(p.get_or("--tolerance-px", "4.0")) ?? 4.0
+    let prefix = p.get_or("--prefix", "")
+    let suffix = p.get_or("--suffix", "")
+    let cand_arg = p.get_or("--candidates", "")
+
+    let target_w: f64 = if !width_px_s.is_empty() {
+        uncover.util.parse_f64_clean(width_px_s) ?? 0.0
+    } else if !chars_s.is_empty() {
+        let ch_n = uncover.util.parse_u64_or(chars_s, 0)
+        ch_n.to_f64() * (font_px * (if is_mono { 0.60 } else { 0.55 }))
+    } else {
+        0.0
+    }
+    if target_w <= 1.0 {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics redaction-fit", "invalid_arguments", "user_input", true,
+            "Provide --width-px <N> or --chars <N>.", "Run `uncover schema forensics redaction-fit`.")
+    }
+
+    // Load candidate list from --candidates (file or comma-separated) OR bundled 165k ENABLE1 dictionary!
+    let cands: Vec<str> = []
+    let source_label = "inline"
+    if !cand_arg.is_empty() {
+        if uncover.util.read_text_opt(cand_arg.clone()) is .Some(txt) {
+            source_label = cand_arg.clone()
+            for ln in txt.lines() {
+                let t = ln.trim()
+                if !t.is_empty() { cands.push(t.clone()) }
+            }
+        } else {
+            for item in cand_arg.split(",") {
+                let t = item.trim()
+                if !t.is_empty() { cands.push(t.clone()) }
+            }
+        }
+    } else if uncover.util.locate_wordlist() is .Some(wp) {
+        source_label = wp.clone()
+        if uncover.util.read_bytes_opt(wp) is .Some(raw) {
+            let v = raw.view_of()
+            let txt_b = if v.len >= 2 && v[0] == 31u8 && v[1] == 139u8 {
+                (try std.compress.gzip.decompress(v, 16777216)).ok() ?? []
+            } else {
+                raw
+            }
+            let text = (try std.text.from_utf8(txt_b)).ok() ?? ""
+            for ln in text.lines() {
+                let w = ln.trim()
+                if w.len() >= 2 && w.len() <= 24 { cands.push(w.clone()) }
+            }
+        }
+    }
+
+    let pref_l = uncover.util.to_lower_ascii(prefix.clone())
+    let suff_l = uncover.util.to_lower_ascii(suffix.clone())
+    let match_count: u64 = 0
+    let sample_matches: Vec<str> = []
+
+    for c in cands {
+        let cl = uncover.util.to_lower_ascii(c.clone())
+        if !pref_l.is_empty() && !cl.starts_with(pref_l) { continue }
+        if !suff_l.is_empty() && !cl.ends_with(suff_l) { continue }
+        let w = measure_text_width(c.clone(), font_px, is_mono)
+        let delta = std.f64.abs(w - target_w)
+        if delta <= tol_px {
+            match_count += 1
+            if sample_matches.len() < 20 {
+                sample_matches.push("${c} (w=${uncover.util.fmt_f64(w, 1)}px, d=${uncover.util.fmt_f64(delta, 1)}px)")
+            }
+        }
+    }
+
+    let verdict = if match_count == 0 {
+        "ZERO_CANDIDATES_FIT_REDACTION_BOX"
+    } else if match_count == 1 {
+        "UNIQUE_WIDTH_FIT_IN_LIST_NEEDS_INDEPENDENT_CORROBORATION"
+    } else if match_count <= 5 {
+        "NARROW_CANDIDATE_SET_MULTIPLICITY_WARNING"
+    } else {
+        "STOP_AMBIGUOUS_REDACTION_WIDTH_TOO_MANY_FITS"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"candidate_source\":")
+    uncover.util.push_json_str(mut b, source_label)
+    b.push_str(",\"candidates_evaluated\":")
+    b.push_u64(cands.len())
+    b.push_str(",\"target_width_px\":")
+    b.push_str(uncover.util.fmt_f64(target_w, 2))
+    b.push_str(",\"tolerance_px\":")
+    b.push_str(uncover.util.fmt_f64(tol_px, 2))
+    b.push_str(",\"font_px\":")
+    b.push_str(uncover.util.fmt_f64(font_px, 1))
+    b.push_str(",\"monospace\":")
+    b.push_str(if is_mono { "true" } else { "false" })
+    b.push_str(",\"fitting_candidates_count\":")
+    b.push_u64(match_count)
+    b.push_str(",\"sample_matches\":")
+    b.push_str(uncover.util.json_str_array(sample_matches))
+    b.push_str(",\"guardrail\":\"Width fit alone NEVER proves identity of a redacted living person (Zero Vigilante Naming).\"}")
+    uncover.util.ok_result("ANALYSIS", "forensics redaction-fit", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M37: Shredded Document Vertical-Strip Reassembler (Bigram Junction TSP)
+// ============================================================================
+priv fn score_strip_join(left_lines: Vec<str>, right_lines: Vec<str>, tbl: Vec<i64>) -> i64 {
+    let n_lines = if left_lines.len() < right_lines.len() { left_lines.len() } else { right_lines.len() }
+    let tot: i64 = 0
+    for r in 0..n_lines {
+        let l = left_lines[r]
+        let rt = right_lines[r]
+        if l.is_empty() || rt.is_empty() { continue }
+        let lc = l.byte(l.len() - 1)
+        let rc = rt.byte(0)
+        // Normalize ASCII alpha to 0..25
+        let la: i64 = if lc >= 'A' && lc <= 'Z' { (lc - 'A').to_i64() } else if lc >= 'a' && lc <= 'z' { (lc - 'a').to_i64() } else { -1i64 }
+        let ra: i64 = if rc >= 'A' && rc <= 'Z' { (rc - 'A').to_i64() } else if rc >= 'a' && rc <= 'z' { (rc - 'a').to_i64() } else { -1i64 }
+        if la >= 0i64 && ra >= 0i64 {
+            // Direct cross-cut letter bigram score!
+            tot += tbl[la.to_u64() * 26 + ra.to_u64()]
+            // Check cross-cut trigram if we have 2 chars on left or right
+            if l.len() >= 2 {
+                let lc2 = l.byte(l.len() - 2)
+                let la2: i64 = if lc2 >= 'A' && lc2 <= 'Z' { (lc2 - 'A').to_i64() } else if lc2 >= 'a' && lc2 <= 'z' { (lc2 - 'a').to_i64() } else { -1i64 }
+                if la2 >= 0i64 {
+                    tot += uncover.crypto_lang.trigram_bonus_en(la2.to_u8(), la.to_u8(), ra.to_u8())
+                }
+            }
+            if rt.len() >= 2 {
+                let rc2 = rt.byte(1)
+                let ra2: i64 = if rc2 >= 'A' && rc2 <= 'Z' { (rc2 - 'A').to_i64() } else if rc2 >= 'a' && rc2 <= 'z' { (rc2 - 'a').to_i64() } else { -1i64 }
+                if ra2 >= 0i64 {
+                    tot += uncover.crypto_lang.trigram_bonus_en(la.to_u8(), ra.to_u8(), ra2.to_u8())
+                }
+            }
+        } else if (lc == ' ' && ra >= 0i64) || (la >= 0i64 && rc == ' ') {
+            // Clean word boundary across tear (calibrated below common split-word bigrams)
+            tot += -635i64
+        } else if lc == ' ' && rc == ' ' {
+            // Double space unlikely inside normal prose
+            tot += -950i64
+        } else {
+            tot += -700i64
+        }
+    }
+    tot
+}
+
+pub fn cmd_strip_reassemble(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let inp = p.get_or("--input", "")
+    let raw = match uncover.util.read_text_opt(inp.clone()) {
+        .Some(t) => t
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics strip-reassemble", "file_not_found", "user_input", true,
+            "Strips JSON not found: ${inp}", "Run `uncover schema forensics strip-reassemble`.")
+    }
+    let root = match uncover.util.json_parse_opt(raw) {
+        .Some(v) => v
+        .None => return uncover.util.err_result(2, "ANALYSIS", "forensics strip-reassemble", "invalid_json", "user_input", true,
+            "Invalid JSON in strips file.", "Provide {\"strips\":[{\"id\":\"S1\",\"lines\":[\"...\"]}]}.")
+    }
+
+    let ids: Vec<str> = []
+    let strip_lines: Vec<Vec<str>> = []
+    if root.get_view("strips") is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(it) {
+                let obj = it.to_owned()
+                let sid = uncover.util.json_get_str(obj.clone(), "id", "S${i}")
+                let lines: Vec<str> = []
+                if obj.get_view("lines") is .Some(larr) {
+                    for k in 0..larr.len() {
+                        if larr.at_view(k) is .Some(lv) {
+                            if lv.as_str() is .Some(ls) { lines.push(ls) }
+                        }
+                    }
+                }
+                ids.push(sid)
+                strip_lines.push(lines)
+            }
+        }
+    }
+    let k_n = ids.len()
+    if k_n < 2 {
+        return uncover.util.err_result(2, "ANALYSIS", "forensics strip-reassemble", "too_few_strips", "user_input", true,
+            "Need at least 2 strips to reassemble (got ${k_n}).", "Provide >=2 strips in JSON.")
+    }
+
+    let tbl = uncover.crypto_lang.en_bigram_table()
+    // Precompute K x K directed junction score matrix
+    let mat: Vec<i64> = []
+    for i in 0..k_n {
+        for j in 0..k_n {
+            if i == j {
+                mat.push(-999999i64)
+            } else {
+                mat.push(score_strip_join(strip_lines[i].clone(), strip_lines[j].clone(), tbl.clone()))
+            }
+        }
+    }
+
+    // Margin scores: left-most strip prefers starting with uppercase/word-start (not space); right-most prefers clean word end
+    let left_bonus: Vec<i64> = []
+    let right_bonus: Vec<i64> = []
+    for i in 0..k_n {
+        let lb: i64 = 0
+        let rb: i64 = 0
+        for ln in strip_lines[i] {
+            if !ln.is_empty() {
+                let c0 = ln.byte(0)
+                let ce = ln.byte(ln.len() - 1)
+                if c0 == ' ' { lb -= 200i64 }
+                if ce == '.' || ce == ' ' { rb += 120i64 }
+            }
+        }
+        left_bonus.push(lb)
+        right_bonus.push(rb)
+    }
+
+    // Exact optimal search for K <= 7 (<= 5,040 perms), else multi-start greedy + rotation + 2-opt!
+    let best_order: Vec<u64> = []
+    let best_score: i64 = -999999999i64
+    if k_n <= 7 {
+        let perm: Vec<u64> = []
+        for i in 0..k_n { perm.push(i) }
+        while true {
+            let sc = left_bonus[perm[0]] + right_bonus[perm[k_n - 1]]
+            for t in 0..(k_n - 1) { sc += mat[perm[t] * k_n + perm[t + 1]] }
+            if sc > best_score {
+                best_score = sc
+                best_order = perm.clone()
+            }
+            // Next lexicographic permutation
+            let idx = k_n - 2
+            let done = false
+            while perm[idx] >= perm[idx + 1] {
+                if idx == 0 { done = true; break }
+                idx -= 1
+            }
+            if done { break }
+            let j = k_n - 1
+            while perm[j] <= perm[idx] { j -= 1 }
+            let tmp = perm[idx]; perm[idx] = perm[j]; perm[j] = tmp
+            let lo = idx + 1
+            let hi = k_n - 1
+            while lo < hi {
+                let t2 = perm[lo]; perm[lo] = perm[hi]; perm[hi] = t2
+                lo += 1; hi -= 1
+            }
+        }
+    } else {
+        for start in 0..k_n {
+            let ord: Vec<u64> = [start]
+            let used: Vec<bool> = []
+            for _ in 0..k_n { used.push(false) }
+            used[start] = true
+            while ord.len() < k_n {
+                let last = ord[ord.len() - 1]
+                let pick: u64 = 0
+                let pick_sc: i64 = -999999999i64
+                for cand in 0..k_n {
+                    if !used[cand] {
+                        let sc = mat[last * k_n + cand]
+                        if sc > pick_sc { pick_sc = sc; pick = cand }
+                    }
+                }
+                used[pick] = true
+                ord.push(pick)
+            }
+            let cur_sc = left_bonus[ord[0]] + right_bonus[ord[k_n - 1]]
+            for t in 0..(k_n - 1) { cur_sc += mat[ord[t] * k_n + ord[t + 1]] }
+            let improved = true
+            while improved {
+                improved = false
+                for rot in 1..k_n {
+                    let cand: Vec<u64> = []
+                    for t in 0..k_n { cand.push(ord[(t + rot) % k_n]) }
+                    let sc = left_bonus[cand[0]] + right_bonus[cand[k_n - 1]]
+                    for t in 0..(k_n - 1) { sc += mat[cand[t] * k_n + cand[t + 1]] }
+                    if sc > cur_sc { cur_sc = sc; ord = cand; improved = true; break }
+                }
+                if improved { continue }
+                for a in 0..k_n {
+                    for b in (a + 1)..k_n {
+                        let tmp = ord[a]; ord[a] = ord[b]; ord[b] = tmp
+                        let sc = left_bonus[ord[0]] + right_bonus[ord[k_n - 1]]
+                        for t in 0..(k_n - 1) { sc += mat[ord[t] * k_n + ord[t + 1]] }
+                        if sc > cur_sc { cur_sc = sc; improved = true }
+                        else { let rev = ord[a]; ord[a] = ord[b]; ord[b] = rev }
+                    }
+                }
+            }
+            if cur_sc > best_score {
+                best_score = cur_sc
+                best_order = ord
+            }
+        }
+    }
+
+    // Input-order baseline score
+    let input_sc: i64 = 0
+    for t in 0..(k_n - 1) { input_sc += mat[t * k_n + (t + 1)] }
+
+    // Reconstruct full lines in optimal strip order
+    let max_lines: u64 = 0
+    for ls in strip_lines { if ls.len() > max_lines { max_lines = ls.len() } }
+    let recon_lines: Vec<str> = []
+    for r in 0..max_lines {
+        let lb = std.bytes.Bytes.new()
+        for idx in best_order {
+            if r < strip_lines[idx].len() {
+                lb.push_str(strip_lines[idx][r])
+            }
+        }
+        recon_lines.push(lb.to_str() ?? "")
+    }
+    let ord_ids: Vec<str> = []
+    for idx in best_order { ord_ids.push(ids[idx].clone()) }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":\"STRIP_REASSEMBLY_COMPLETE\",\"strips_count\":")
+    b.push_u64(k_n)
+    b.push_str(",\"reconstructed_order\":")
+    b.push_str(uncover.util.json_str_array(ord_ids))
+    b.push_str(",\"best_junction_score\":")
+    b.push_str(uncover.util.fmt_f64(best_score.to_f64() / 100.0, 2))
+    b.push_str(",\"input_order_junction_score\":")
+    b.push_str(uncover.util.fmt_f64(input_sc.to_f64() / 100.0, 2))
+    b.push_str(",\"reconstructed_lines\":")
+    b.push_str(uncover.util.json_str_array(recon_lines))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "forensics strip-reassemble", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

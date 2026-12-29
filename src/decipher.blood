@@ -4,7 +4,7 @@ namespace uncover.decipher
 // Integer Calendars (M05), Algebraic Crib & Geometry Anomalies (M11/M12),
 // Initialism Bayes Factor (M13), and Native Compiled Blood Cryptosolver (M10).
 
-pub fn run_decipher(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+pub fn run_decipher(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
     if subcmd == "ground" { return cmd_ground(argv) }
     if subcmd == "fragment-join" { return cmd_fragment_join(argv) }
     if subcmd == "visual-join" { return cmd_visual_join(argv) }
@@ -14,7 +14,21 @@ pub fn run_decipher(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs
     if subcmd == "geometry-anomalies" { return cmd_geometry_anomalies(argv) }
     if subcmd == "initialism-bayes" { return cmd_initialism_bayes(argv) }
     if subcmd == "calibrated-solve" { return cmd_calibrated_solve(argv) }
-    uncover.util.err_result(2, "ANALYSIS", "decipher ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown decipher subcommand '${subcmd}'.", "Use ground, fragment-join, visual-join, audit-ledger, verify-calendar, algebraic-crib, geometry-anomalies, initialism-bayes, or calibrated-solve.")
+    // v5.0 Historical Cryptanalysis Suite (M23-M34)
+    if subcmd == "classify" { return uncover.crypto_diag.cmd_classify(argv) }
+    if subcmd == "kasiski" { return uncover.crypto_diag.cmd_kasiski(argv) }
+    if subcmd == "modular-tower" { return uncover.crypto_diag.cmd_modular_tower(argv) }
+    if subcmd == "crib-drag" { return uncover.crypto_diag.cmd_crib_drag(argv) }
+    if subcmd == "poly-solve" { return uncover.crypto_algebra.cmd_poly_solve(argv) }
+    if subcmd == "quagmire-elim" { return uncover.crypto_algebra.cmd_quagmire_elim(argv) }
+    if subcmd == "autokey-scan" { return uncover.crypto_algebra.cmd_autokey_scan(argv) }
+    if subcmd == "depth-attack" { return uncover.crypto_algebra.cmd_depth_attack(argv) }
+    if subcmd == "transpose-scan" { return uncover.crypto_transp_hom.cmd_transpose_scan(argv) }
+    if subcmd == "homophonic-solve" { return uncover.crypto_transp_hom.cmd_homophonic_solve(argv) }
+    if subcmd == "book-scan" { return uncover.crypto_transp_hom.cmd_book_scan(argv) }
+    if subcmd == "m10-control" { return uncover.crypto_transp_hom.cmd_m10_control(argv) }
+    if subcmd == "enigma-scan" { return uncover.crypto_enigma_forensics.cmd_enigma_scan(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "decipher ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown decipher subcommand '${subcmd}'.", "Use ground, fragment-join, visual-join, audit-ledger, verify-calendar, algebraic-crib, geometry-anomalies, initialism-bayes, calibrated-solve, classify, kasiski, poly-solve, quagmire-elim, autokey-scan, modular-tower, crib-drag, depth-attack, transpose-scan, homophonic-solve, book-scan, enigma-scan, or m10-control.")
 }
 
 priv fn cmd_ground(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
@@ -237,10 +251,13 @@ priv fn cmd_verify_calendar(argv: Vec<str>) -> uncover.util.CmdResult {
     uncover.util.ok_result("ANALYSIS", "decipher verify-calendar", uncover.util.pretty_json(b.to_str() ?? "{}"))
 }
 
-// M11: Algebraic Crib Elimination
+// M11: Algebraic Crib Elimination (supports both simple --crib pattern & positional --cribs arbitrary-26! elimination)
 priv fn cmd_algebraic_crib(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
-    let p = uncover.util.parse_args(argv, [])
-    let ct = p.get_or("--text", "")
+    let p = uncover.util.parse_args(argv.clone(), [])
+    if !p.get_or("--cribs", "").is_empty() {
+        return uncover.crypto_algebra.cmd_quagmire_elim(argv)
+    }
+    let ct = p.get_or("--text", p.get_or("--ciphertext", ""))
     let inp = p.get_or("--input", "")
     if ct.is_empty() && !inp.is_empty() { ct = uncover.util.read_text_or(inp, "") }
     let crib = uncover.util.to_upper_ascii(p.get_or("--crib", ""))
@@ -353,102 +370,28 @@ priv fn cmd_initialism_bayes(argv: Vec<str>) -> uncover.util.CmdResult needs { s
     uncover.util.ok_result("ANALYSIS", "decipher initialism-bayes", uncover.util.pretty_json(b.to_str() ?? "{}"))
 }
 
-// M10: Native Compiled Blood Calibrated Monoalphabetic Hill-Climbing Solver
-priv fn score_english_unigram_bigram(plain: Vec<u8>) -> f64 {
-    let eng: Vec<f64> = [
-        8.17, 1.49, 2.78, 4.25, 12.70, 2.23, 2.02, 6.09, 6.97, 0.15,
-        0.77, 4.03, 2.41, 6.75, 7.51, 1.93, 0.10, 5.99, 6.33, 9.06,
-        2.76, 0.98, 2.36, 0.15, 1.97, 0.07,
-    ]
-    let s: f64 = 0.0
-    for i in 0..plain.len() {
-        let idx = plain[i].to_u64()
-        if idx < 26 { s += std.f64.ln(eng[idx] + 0.01) }
-        if i + 1 < plain.len() {
-            let a = plain[i]
-            let b = plain[i + 1]
-            // High-value English bigrams (TH, HE, IN, ER, AN, RE, ON, AT, EN, ND)
-            if (a == 19u8 && b == 7u8) || (a == 7u8 && b == 4u8) || (a == 8u8 && b == 13u8)
-                || (a == 4u8 && b == 17u8) || (a == 0u8 && b == 13u8) || (a == 17u8 && b == 4u8)
-                || (a == 14u8 && b == 13u8) || (a == 0u8 && b == 19u8) || (a == 4u8 && b == 13u8)
-                || (a == 13u8 && b == 3u8) {
-                s += 1.25
-            }
-        }
-    }
-    s
-}
-
-priv fn solve_mono(cipher: Vec<u8>, restarts: u64, steps: u64, mut rng: uncover.util.Rng) -> (f64, Vec<u8>) {
-    let best_score: f64 = -1.0e18
-    let best_key: Vec<u8> = []
-    for k in 0..26u8 { best_key.push(k) }
-
-    for _ in 0..restarts {
-        let key: Vec<u8> = []
-        for k in 0..26u8 { key.push(k) }
-        // Fisher-Yates shuffle
-        let i: u64 = 25
-        while i > 0 {
-            let j = rng.next_bound(i + 1)
-            let tmp = key[i]
-            key[i] = key[j]
-            key[j] = tmp
-            i -= 1
-        }
-        let plain: Vec<u8> = []
-        for c in cipher { plain.push(key[c.to_u64()]) }
-        let cur_score = score_english_unigram_bigram(plain)
-
-        for _ in 0..steps {
-            let a = rng.next_bound(26)
-            let b = rng.next_bound(26)
-            if a == b { continue }
-            let tmp = key[a]
-            key[a] = key[b]
-            key[b] = tmp
-            let cand_plain: Vec<u8> = []
-            for c in cipher { cand_plain.push(key[c.to_u64()]) }
-            let sc = score_english_unigram_bigram(cand_plain)
-            if sc >= cur_score {
-                cur_score = sc
-            } else {
-                let rev = key[a]
-                key[a] = key[b]
-                key[b] = rev
-            }
-        }
-        if cur_score > best_score {
-            best_score = cur_score
-            best_key = key
-        }
-    }
-    let decoded: Vec<u8> = []
-    for c in cipher { decoded.push(best_key[c.to_u64()]) }
-    (best_score, decoded)
-}
-
+// M10: Native Compiled Blood Calibrated Monoalphabetic Simulated-Annealing Solver (v5.0 26x26 Bigram+Trigram Engine)
 priv fn cmd_calibrated_solve(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
     let p = uncover.util.parse_args(argv, [])
-    let txt = p.get_or("--text", "")
+    let txt = p.get_or("--text", p.get_or("--ciphertext", ""))
     let inp = p.get_or("--input", "")
     if txt.is_empty() && !inp.is_empty() { txt = uncover.util.read_text_or(inp, "") }
-    let restarts = uncover.util.parse_u64_or(p.get_or("--restarts", "12"), 12)
-    let steps = uncover.util.parse_u64_or(p.get_or("--steps", "800"), 800)
+    let restarts = uncover.util.parse_u64_or(p.get_or("--restarts", "14"), 14)
+    let steps = uncover.util.parse_u64_or(p.get_or("--steps", "3000"), 3000)
     let seed = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
-    let up = uncover.util.to_upper_ascii(txt)
-    let cipher: Vec<u8> = []
-    for i in 0..up.len() {
-        let c = up.byte(i)
-        if c >= 'A' && c <= 'Z' { cipher.push(c - 'A') }
-    }
+    let lang = p.get_or("--lang", "en")
+    let cipher = uncover.crypto_lang.extract_alpha(txt)
     if cipher.len() < 20 {
         return uncover.util.ok_result("ANALYSIS", "decipher calibrated-solve", uncover.util.pretty_json("{\"verdict\":\"STOP_BELOW_SOLVER_LENGTH_FLOOR\",\"length\":${cipher.len()},\"note\":\"Cipher length < 20 letters; run uncover gate cipher first.\"}"))
     }
+    let ids: Vec<u64> = []
+    for c in cipher { ids.push(c.to_u64()) }
+    let no_pin: Vec<i64> = []
+    for _ in 0..26u64 { no_pin.push(-1i64) }
     let rng = uncover.util.Rng.from_seed(seed)
-    let (obs_sc, decoded) = solve_mono(cipher, restarts, steps, mut rng)
+    let (obs_sc, decoded, _) = uncover.crypto_transp_hom.solve_homophonic_core(ids.clone(), 26, lang.clone(), restarts, steps, no_pin.clone(), mut rng)
     // Shuffled null control
-    let shuf = cipher.clone()
+    let shuf = ids.clone()
     let i = shuf.len() - 1
     while i > 0 {
         let j = rng.next_bound(i + 1)
@@ -457,20 +400,20 @@ priv fn cmd_calibrated_solve(argv: Vec<str>) -> uncover.util.CmdResult needs { s
         shuf[j] = tmp
         i -= 1
     }
-    let (null_sc, _) = solve_mono(shuf, 4, steps / 2, mut rng)
-    let dec_b = std.bytes.Bytes.with_capacity(decoded.len())
-    for d in decoded { dec_b.push_byte('A' + d) }
-    let preview = dec_b.to_str() ?? ""
-    let verdict = if obs_sc > null_sc + 5.0 { "CANDIDATE_ABOVE_NULL_NEEDS_BLIND_HOLDOUT" } else { "INDISTINGUISHABLE_FROM_SHUFFLED_NULL" }
+    let (null_sc, _, _) = uncover.crypto_transp_hom.solve_homophonic_core(shuf, 26, lang.clone(), 4, steps / 2, no_pin, mut rng)
+    let preview = uncover.crypto_lang.alpha_to_str(decoded)
+    let verdict = if obs_sc > null_sc + 0.55 && obs_sc > -5.60 { "CANDIDATE_ABOVE_NULL_NEEDS_BLIND_HOLDOUT" } else { "INDISTINGUISHABLE_FROM_SHUFFLED_NULL" }
     let b = std.bytes.Bytes.new()
     b.push_str("{\"verdict\":")
     uncover.util.push_json_str(mut b, verdict)
-    b.push_str(",\"engine\":\"native_blood_llvm\",\"length\":")
+    b.push_str(",\"engine\":\"native_blood_llvm_sa_26x26\",\"lang\":")
+    uncover.util.push_json_str(mut b, lang)
+    b.push_str(",\"length\":")
     b.push_u64(cipher.len())
-    b.push_str(",\"observed_score\":")
-    b.push_str(uncover.util.fmt_f64(obs_sc, 3))
-    b.push_str(",\"shuffled_null_score\":")
-    b.push_str(uncover.util.fmt_f64(null_sc, 3))
+    b.push_str(",\"observed_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(obs_sc, 4))
+    b.push_str(",\"shuffled_null_bigram_per_char\":")
+    b.push_str(uncover.util.fmt_f64(null_sc, 4))
     b.push_str(",\"candidate_plaintext_preview\":")
     uncover.util.push_json_str(mut b, preview)
     b.push_byte('}')

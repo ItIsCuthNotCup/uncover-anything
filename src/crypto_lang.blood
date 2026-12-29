@@ -1,0 +1,461 @@
+namespace uncover.crypto_lang
+
+// Shared Pure-Blood Cryptanalysis Foundation (v5.0.0):
+// - Empirical 26x26 English log-bigram matrix (centi-nats i64, trained on 3.94M-letter English prose)
+// - High-value trigram & multi-language (EN/DE/FR/LA) unigram/bigram scorers
+// - Keyed-alphabet builder (AZ / KRYPTOS / arbitrary keyword), crib parser, tokenizers, IC & Pearson
+
+pub fn en_bigram_table() -> Vec<i64> {
+    [
+        -854i64, -626i64, -574i64, -541i64, -1005i64, -689i64, -639i64, -744i64, -562i64, -937i64, -684i64, -501i64, -606i64, -406i64, -936i64, -612i64, -991i64, -488i64, -475i64, -447i64, -704i64, -621i64, -665i64, -1036i64, -612i64, -881i64,
+        -670i64, -856i64, -1119i64, -1077i64, -540i64, -1151i64, -1207i64, -1062i64, -766i64, -946i64, -1237i64, -642i64, -1026i64, -1102i64, -630i64, -1194i64, -1281i64, -704i64, -812i64, -870i64, -609i64, -1054i64, -1022i64, -1314i64, -680i64, -1291i64,
+        -584i64, -1104i64, -772i64, -1098i64, -536i64, -1117i64, -1148i64, -541i64, -684i64, -1282i64, -657i64, -704i64, -1133i64, -1202i64, -535i64, -1096i64, -1010i64, -691i64, -948i64, -642i64, -719i64, -1221i64, -1005i64, -1328i64, -890i64, -1211i64,
+        -543i64, -632i64, -716i64, -673i64, -516i64, -684i64, -743i64, -596i64, -535i64, -871i64, -873i64, -673i64, -692i64, -652i64, -567i64, -707i64, -944i64, -630i64, -581i64, -529i64, -713i64, -822i64, -639i64, -1291i64, -716i64, -1146i64,
+        -458i64, -613i64, -537i64, -439i64, -534i64, -574i64, -635i64, -572i64, -561i64, -878i64, -777i64, -522i64, -540i64, -450i64, -572i64, -581i64, -789i64, -400i64, -439i64, -487i64, -747i64, -598i64, -535i64, -680i64, -624i64, -954i64,
+        -607i64, -838i64, -827i64, -875i64, -630i64, -672i64, -910i64, -714i64, -611i64, -1011i64, -1025i64, -724i64, -805i64, -906i64, -563i64, -845i64, -1120i64, -611i64, -765i64, -567i64, -711i64, -973i64, -791i64, -1314i64, -850i64, -1257i64,
+        -601i64, -793i64, -846i64, -854i64, -599i64, -798i64, -804i64, -570i64, -650i64, -1056i64, -1090i64, -710i64, -823i64, -757i64, -625i64, -843i64, -1082i64, -661i64, -701i64, -629i64, -723i64, -977i64, -760i64, -1328i64, -897i64, -1221i64,
+        -438i64, -844i64, -853i64, -878i64, -354i64, -866i64, -937i64, -720i64, -456i64, -1089i64, -994i64, -845i64, -796i64, -843i64, -519i64, -864i64, -1115i64, -721i64, -756i64, -585i64, -720i64, -961i64, -772i64, -1328i64, -753i64, -1243i64,
+        -658i64, -742i64, -564i64, -571i64, -584i64, -649i64, -624i64, -796i64, -864i64, -1124i64, -735i64, -568i64, -561i64, -394i64, -589i64, -742i64, -1056i64, -601i64, -471i64, -474i64, -948i64, -658i64, -803i64, -893i64, -1161i64, -842i64,
+        -923i64, -1328i64, -1328i64, -1328i64, -818i64, -1328i64, -1328i64, -1328i64, -1159i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -814i64, -1328i64, -1328i64, -1291i64, -1328i64, -1314i64, -777i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64,
+        -756i64, -915i64, -957i64, -1012i64, -600i64, -920i64, -1031i64, -780i64, -658i64, -1187i64, -1130i64, -853i64, -949i64, -707i64, -803i64, -979i64, -1180i64, -946i64, -751i64, -793i64, -843i64, -1035i64, -855i64, -1328i64, -890i64, -1314i64,
+        -556i64, -794i64, -823i64, -586i64, -492i64, -688i64, -873i64, -790i64, -544i64, -1090i64, -782i64, -518i64, -747i64, -825i64, -559i64, -800i64, -1087i64, -808i64, -678i64, -648i64, -726i64, -833i64, -756i64, -1314i64, -552i64, -1122i64,
+        -537i64, -733i64, -900i64, -934i64, -508i64, -860i64, -978i64, -784i64, -611i64, -1135i64, -1052i64, -884i64, -734i64, -841i64, -583i64, -656i64, -1141i64, -840i64, -691i64, -682i64, -714i64, -1017i64, -780i64, -1328i64, -676i64, -1314i64,
+        -545i64, -723i64, -562i64, -432i64, -509i64, -705i64, -460i64, -648i64, -572i64, -929i64, -724i64, -681i64, -753i64, -699i64, -512i64, -763i64, -901i64, -793i64, -559i64, -458i64, -751i64, -789i64, -673i64, -1026i64, -690i64, -1114i64,
+        -650i64, -684i64, -683i64, -639i64, -771i64, -493i64, -745i64, -666i64, -672i64, -903i64, -662i64, -576i64, -532i64, -455i64, -572i64, -647i64, -1026i64, -480i64, -570i64, -518i64, -463i64, -626i64, -540i64, -978i64, -752i64, -1002i64,
+        -618i64, -955i64, -963i64, -1039i64, -570i64, -936i64, -1128i64, -801i64, -645i64, -1167i64, -1112i64, -645i64, -967i64, -1036i64, -609i64, -691i64, -1202i64, -590i64, -754i64, -667i64, -754i64, -987i64, -901i64, -1328i64, -881i64, -1328i64,
+        -1314i64, -1328i64, -1314i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64, -1314i64, -1328i64, -1328i64, -1314i64, -1328i64, -1314i64, -681i64, -1328i64, -1328i64, -1328i64, -1328i64, -1328i64,
+        -531i64, -723i64, -689i64, -616i64, -428i64, -723i64, -717i64, -675i64, -517i64, -997i64, -739i64, -704i64, -642i64, -657i64, -505i64, -721i64, -1015i64, -629i64, -547i64, -553i64, -676i64, -774i64, -692i64, -912i64, -607i64, -1042i64,
+        -501i64, -669i64, -633i64, -728i64, -488i64, -672i64, -777i64, -515i64, -525i64, -920i64, -710i64, -670i64, -648i64, -676i64, -518i64, -614i64, -863i64, -746i64, -524i64, -453i64, -624i64, -839i64, -609i64, -1183i64, -779i64, -1183i64,
+        -517i64, -689i64, -697i64, -735i64, -482i64, -714i64, -794i64, -344i64, -489i64, -970i64, -850i64, -633i64, -703i64, -739i64, -454i64, -740i64, -997i64, -590i64, -556i64, -519i64, -637i64, -791i64, -602i64, -1302i64, -649i64, -862i64,
+        -722i64, -755i64, -681i64, -735i64, -702i64, -866i64, -660i64, -874i64, -722i64, -1187i64, -902i64, -593i64, -721i64, -567i64, -877i64, -659i64, -1211i64, -567i64, -562i64, -540i64, -1090i64, -996i64, -854i64, -1100i64, -1031i64, -1048i64,
+        -717i64, -1055i64, -1004i64, -1062i64, -510i64, -1076i64, -1095i64, -965i64, -634i64, -1250i64, -1146i64, -936i64, -1123i64, -863i64, -750i64, -1097i64, -1291i64, -929i64, -846i64, -929i64, -1105i64, -1207i64, -907i64, -1314i64, -981i64, -1250i64,
+        -529i64, -888i64, -894i64, -847i64, -575i64, -895i64, -994i64, -522i64, -548i64, -1151i64, -1021i64, -858i64, -900i64, -687i64, -620i64, -960i64, -1122i64, -818i64, -748i64, -762i64, -1000i64, -1077i64, -811i64, -1314i64, -942i64, -1237i64,
+        -886i64, -1207i64, -833i64, -1250i64, -900i64, -1159i64, -1291i64, -1023i64, -866i64, -1314i64, -1291i64, -1211i64, -1141i64, -1226i64, -1099i64, -774i64, -1264i64, -1207i64, -1146i64, -843i64, -1151i64, -1006i64, -1108i64, -1007i64, -1183i64, -1328i64,
+        -618i64, -728i64, -746i64, -744i64, -653i64, -744i64, -830i64, -707i64, -680i64, -980i64, -931i64, -780i64, -763i64, -809i64, -573i64, -771i64, -1039i64, -781i64, -641i64, -624i64, -889i64, -945i64, -693i64, -1314i64, -885i64, -1128i64,
+        -988i64, -1187i64, -1281i64, -1144i64, -819i64, -1250i64, -1314i64, -1005i64, -924i64, -1328i64, -1050i64, -1068i64, -1089i64, -1110i64, -861i64, -1281i64, -1314i64, -1273i64, -1226i64, -1211i64, -1148i64, -1272i64, -1156i64, -1328i64, -1135i64, -1044i64,
+    ]
+}
+
+pub fn lang_unigrams(lang: str) -> Vec<f64> {
+    let l = uncover.util.to_lower_ascii(lang)
+    if l == "de" || l == "german" {
+        return [
+            0.0651, 0.0189, 0.0306, 0.0508, 0.1740, 0.0166, 0.0301, 0.0476, 0.0755, 0.0027,
+            0.0121, 0.0344, 0.0253, 0.0978, 0.0251, 0.0079, 0.0002, 0.0700, 0.0727, 0.0615,
+            0.0435, 0.0067, 0.0189, 0.0003, 0.0004, 0.0113,
+        ]
+    }
+    if l == "fr" || l == "french" {
+        return [
+            0.0764, 0.0090, 0.0326, 0.0367, 0.1472, 0.0107, 0.0087, 0.0074, 0.0753, 0.0055,
+            0.0005, 0.0546, 0.0297, 0.0710, 0.0538, 0.0302, 0.0136, 0.0655, 0.0795, 0.0724,
+            0.0631, 0.0163, 0.0011, 0.0039, 0.0031, 0.0014,
+        ]
+    }
+    if l == "la" || l == "latin" {
+        return [
+            0.0889, 0.0158, 0.0399, 0.0277, 0.1138, 0.0093, 0.0121, 0.0069, 0.1144, 0.0001,
+            0.0001, 0.0315, 0.0538, 0.0628, 0.0540, 0.0303, 0.0151, 0.0667, 0.0760, 0.0800,
+            0.0846, 0.0096, 0.0001, 0.0060, 0.0007, 0.0001,
+        ]
+    }
+    // Default: English
+    [
+        0.0817, 0.0149, 0.0278, 0.0425, 0.1270, 0.0223, 0.0202, 0.0609, 0.0697, 0.0015,
+        0.0077, 0.0403, 0.0241, 0.0675, 0.0751, 0.0193, 0.0010, 0.0599, 0.0633, 0.0906,
+        0.0276, 0.0098, 0.0236, 0.0015, 0.0197, 0.0007,
+    ]
+}
+
+// Build language-specific 676-entry bigram matrix (in centi-nats i64).
+// English uses the exact 3.94M-letter empirical matrix; DE/FR/LA start from outer-product
+// unigram log-probs plus calibrated historical high-frequency bigrams for Copiale/Mary/Borg!
+pub fn build_bigram_table(lang: str) -> Vec<i64> {
+    let l = uncover.util.to_lower_ascii(lang)
+    if l != "de" && l != "german" && l != "fr" && l != "french" && l != "la" && l != "latin" {
+        return en_bigram_table()
+    }
+    let uni = lang_unigrams(l.clone())
+    let tbl: Vec<i64> = []
+    for i in 0..26u64 {
+        for j in 0..26u64 {
+            let p = uni[i] * uni[j]
+            let v = (std.f64.ln(p + 1.0e-6) * 100.0).to_i64()
+            tbl.push(v)
+        }
+    }
+    let boost: Vec<str> = if l == "de" || l == "german" {
+        ["EN", "ER", "CH", "DE", "EI", "ND", "TE", "IN", "IE", "GE", "ES", "NE", "UN", "ST", "RE", "HE", "AN", "BE", "SE", "DI", "IC", "SC", "AU", "NG", "CH", "SS", "CK", "TZ"]
+    } else if l == "fr" || l == "french" {
+        ["ES", "LE", "DE", "EN", "RE", "NT", "ON", "ER", "TE", "EL", "AN", "SE", "ET", "LA", "AI", "IT", "ME", "OU", "EM", "IE", "QU", "UE", "NE", "UR", "CO", "CE", "AU", "PR"]
+    } else {
+        ["IS", "US", "UM", "IT", "ER", "IN", "NT", "AT", "EN", "ET", "TI", "ES", "AM", "QU", "UE", "RE", "TE", "RA", "OR", "EM", "TA", "RI", "OS", "AE", "UI", "NE", "TU", "SE"]
+    }
+    for bg in boost {
+        let a = (bg.byte(0) - 'A').to_u64()
+        let b = (bg.byte(1) - 'A').to_u64()
+        let idx = a * 26 + b
+        tbl[idx] = tbl[idx] + 185i64
+    }
+    // Strong Q -> U universal Latin-script constraint
+    for j in 0..26u64 {
+        if j != 20u64 {
+            tbl[16u64 * 26 + j] = tbl[16u64 * 26 + j] - 350i64
+        } else {
+            tbl[16u64 * 26 + 20u64] = tbl[16u64 * 26 + 20u64] + 240i64
+        }
+    }
+    tbl
+}
+
+// Fast trigram bonus (centi-nats) for top English/German/French/Latin trigrams
+pub fn trigram_bonus_en(a: u8, b: u8, c: u8) -> i64 {
+    // THE, AND, ING, HER, HAT, HIS, THA, ERE, FOR, ENT, ION, TER, WAS, YOU, ITH, VER, ALL, WIT, THI, TIO, EST, NDE, HAS, NCE, EDT, TIS, OFT, STH, MEN, OUR
+    if a == 19u8 && b == 7u8 && c == 4u8 { return 180i64 }   // THE
+    if a == 0u8 && b == 13u8 && c == 3u8 { return 150i64 }   // AND
+    if a == 8u8 && b == 13u8 && c == 6u8 { return 145i64 }   // ING
+    if a == 7u8 && b == 4u8 && c == 17u8 { return 130i64 }   // HER
+    if a == 7u8 && b == 0u8 && c == 19u8 { return 120i64 }   // HAT
+    if a == 7u8 && b == 8u8 && c == 18u8 { return 120i64 }   // HIS
+    if a == 19u8 && b == 7u8 && c == 0u8 { return 125i64 }   // THA
+    if a == 4u8 && b == 17u8 && c == 4u8 { return 115i64 }   // ERE
+    if a == 5u8 && b == 14u8 && c == 17u8 { return 115i64 }  // FOR
+    if a == 4u8 && b == 13u8 && c == 19u8 { return 125i64 }  // ENT
+    if a == 8u8 && b == 14u8 && c == 13u8 { return 120i64 }  // ION
+    if a == 19u8 && b == 4u8 && c == 17u8 { return 110i64 }  // TER
+    if a == 22u8 && b == 0u8 && c == 18u8 { return 110i64 }  // WAS
+    if a == 24u8 && b == 14u8 && c == 20u8 { return 110i64 } // YOU
+    if a == 8u8 && b == 19u8 && c == 7u8 { return 105i64 }   // ITH
+    if a == 21u8 && b == 4u8 && c == 17u8 { return 100i64 }  // VER
+    if a == 0u8 && b == 11u8 && c == 11u8 { return 100i64 }  // ALL
+    if a == 22u8 && b == 8u8 && c == 19u8 { return 105i64 }  // WIT
+    if a == 19u8 && b == 7u8 && c == 8u8 { return 110i64 }   // THI
+    if a == 19u8 && b == 8u8 && c == 14u8 { return 115i64 }  // TIO
+    if a == 4u8 && b == 18u8 && c == 19u8 { return 110i64 }  // EST
+    if a == 14u8 && b == 20u8 && c == 17u8 { return 95i64 }  // OUR
+    if a == 13u8 && b == 14u8 && c == 19u8 { return 100i64 } // NOT
+    if a == 14u8 && b == 13u8 && c == 4u8 { return 100i64 }  // ONE
+    if a == 14u8 && b == 20u8 && c == 19u8 { return 100i64 } // OUT
+    if a == 0u8 && b == 17u8 && c == 4u8 { return 100i64 }   // ARE
+    if a == 2u8 && b == 14u8 && c == 12u8 { return 90i64 }   // COM
+    if a == 15u8 && b == 17u8 && c == 14u8 { return 90i64 }  // PRO
+    if a == 4u8 && b == 0u8 && c == 18u8 { return 90i64 }    // EAS
+    if a == 13u8 && b == 14u8 && c == 17u8 { return 85i64 }  // NOR
+    0i64
+}
+
+pub fn score_bigram_raw(vals: Vec<u8>, tbl: Vec<i64>, use_en_tri: bool) -> i64 {
+    let n = vals.len()
+    if n < 2 { return -10000i64 }
+    let s: i64 = 0
+    for i in 0..(n - 1) {
+        let a = vals[i].to_u64()
+        let b = vals[i + 1].to_u64()
+        if a < 26 && b < 26 {
+            s += tbl[a * 26 + b]
+        }
+    }
+    if use_en_tri && n >= 3 {
+        for i in 0..(n - 2) {
+            s += trigram_bonus_en(vals[i], vals[i + 1], vals[i + 2])
+        }
+    }
+    s
+}
+
+/// Normalized per-character log-bigram score (natural log; real English ~ -5.2 to -4.2, random ~ -7.8)
+pub fn score_text_per_char(vals: Vec<u8>, lang: str) -> f64 {
+    let n = vals.len()
+    if n < 2 { return -12.0 }
+    let l = uncover.util.to_lower_ascii(lang)
+    let tbl = build_bigram_table(l.clone())
+    let use_tri = l == "en" || l == "english" || l.is_empty()
+    let raw = score_bigram_raw(vals, tbl, use_tri)
+    (raw.to_f64() / 100.0) / (n - 1).to_f64()
+}
+
+pub fn extract_alpha(text: str) -> Vec<u8> {
+    let up = uncover.util.to_upper_ascii(text)
+    let out: Vec<u8> = []
+    for i in 0..up.len() {
+        let c = up.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push(c - 'A')
+        }
+    }
+    out
+}
+
+pub fn alpha_to_str(vals: Vec<u8>) -> str {
+    let b = std.bytes.Bytes.with_capacity(vals.len())
+    for v in vals {
+        if v < 26u8 {
+            b.push_byte('A' + v)
+        } else {
+            b.push_byte('?')
+        }
+    }
+    b.to_str() ?? ""
+}
+
+/// Build a 26-letter keyed alphabet (fwd[idx] = letter 0..25, inv[letter] = idx 0..25).
+/// Empty or "AZ" returns standard A..Z; "KA" or "KRYPTOS" builds KRYPTOSABCDEFGHIJLMNQUVWXZ.
+pub fn build_keyed_alphabet(spec: str) -> (Vec<u8>, Vec<u8>) {
+    let up = uncover.util.to_upper_ascii(spec.trim())
+    let kw = if up.is_empty() || up == "AZ" || up == "STD" {
+        ""
+    } else if up == "KA" {
+        "KRYPTOS"
+    } else {
+        up
+    }
+    let seen: Vec<bool> = []
+    for _ in 0..26u64 { seen.push(false) }
+    let fwd: Vec<u8> = []
+    let inv: Vec<u8> = []
+    for _ in 0..26u64 { inv.push(0u8) }
+    for i in 0..kw.len() {
+        let c = kw.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            let idx = (c - 'A').to_u64()
+            if !seen[idx] {
+                seen[idx] = true
+                inv[idx] = fwd.len().to_u8()
+                fwd.push(idx.to_u8())
+            }
+        }
+    }
+    for i in 0..26u64 {
+        if !seen[i] {
+            seen[i] = true
+            inv[i] = fwd.len().to_u8()
+            fwd.push(i.to_u8())
+        }
+    }
+    (fwd, inv)
+}
+
+/// Parse cribs of the form "21:EASTNORTHEAST,63:BERLINCLOCK" into (0-based pos, letter 0..25) pairs.
+pub fn parse_cribs(spec: str) -> Vec<(u64, u8)> {
+    let out: Vec<(u64, u8)> = []
+    let trimmed = spec.trim()
+    if trimmed.is_empty() { return out }
+    for item in trimmed.split(",") {
+        let it = item.trim()
+        if it.is_empty() { continue }
+        let parts = it.split(":")
+        if parts.len() != 2 { continue }
+        let start_pos = uncover.util.parse_u64_or(parts[0].trim(), 999999u64)
+        if start_pos == 999999u64 { continue }
+        let word = uncover.util.to_upper_ascii(parts[1].trim())
+        let off: u64 = 0
+        for i in 0..word.len() {
+            let c = word.byte(i)
+            if c >= 'A' && c <= 'Z' {
+                out.push((start_pos + off, c - 'A'))
+                off += 1
+            }
+        }
+    }
+    out
+}
+
+pub fn compute_ic(vals: Vec<u8>) -> f64 {
+    let n = vals.len()
+    if n < 2 { return 0.0 }
+    let cnt: Vec<u64> = []
+    for _ in 0..26u64 { cnt.push(0u64) }
+    for v in vals {
+        let idx = v.to_u64()
+        if idx < 26 { cnt[idx] += 1 }
+    }
+    let s: f64 = 0.0
+    for c in cnt {
+        let cf = c.to_f64()
+        s += cf * (cf - 1.0)
+    }
+    s / (n.to_f64() * (n - 1).to_f64())
+}
+
+pub fn compute_ic_u32(vals: Vec<u32>) -> f64 {
+    let n = vals.len()
+    if n < 2 { return 0.0 }
+    let freq: Map<u32, u64> = Map.new()
+    for v in vals {
+        freq.insert(v, (freq.lookup(v) ?? 0u64) + 1)
+    }
+    let s: f64 = 0.0
+    for k in freq.keys_view() {
+        let cf = (freq.lookup(k) ?? 0u64).to_f64()
+        s += cf * (cf - 1.0)
+    }
+    s / (n.to_f64() * (n - 1).to_f64())
+}
+
+pub fn chi2_unigram(vals: Vec<u8>, lang: str) -> f64 {
+    let n = vals.len()
+    if n == 0 { return 999999.0 }
+    let exp = lang_unigrams(lang)
+    let cnt: Vec<u64> = []
+    for _ in 0..26u64 { cnt.push(0u64) }
+    for v in vals {
+        let idx = v.to_u64()
+        if idx < 26 { cnt[idx] += 1 }
+    }
+    let nf = n.to_f64()
+    let chi2: f64 = 0.0
+    for i in 0..26u64 {
+        let e = exp[i] * nf
+        if e > 0.0001 {
+            let d = cnt[i].to_f64() - e
+            chi2 += (d * d) / e
+        }
+    }
+    chi2
+}
+
+pub fn gcd_u64(a_in: u64, b_in: u64) -> u64 {
+    let a = a_in
+    let b = b_in
+    while b != 0 {
+        let t = a % b
+        a = b
+        b = t
+    }
+    a
+}
+
+pub fn pearson_r(xs: Vec<f64>, ys: Vec<f64>) -> f64 {
+    let n = xs.len()
+    if n < 2 || ys.len() != n { return 0.0 }
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    for i in 0..n {
+        mx += xs[i]
+        my += ys[i]
+    }
+    mx = mx / n.to_f64()
+    my = my / n.to_f64()
+    let num: f64 = 0.0
+    let vx: f64 = 0.0
+    let vy: f64 = 0.0
+    for i in 0..n {
+        let dx = xs[i] - mx
+        let dy = ys[i] - my
+        num += dx * dy
+        vx += dx * dx
+        vy += dy * dy
+    }
+    if vx <= 1.0e-18 || vy <= 1.0e-18 { return 0.0 }
+    num / std.f64.sqrt(vx * vy)
+}
+
+/// Tokenize arbitrary ciphertext into compact integer IDs (0..V-1) and string symbol inventory.
+/// Modes: "auto" (space/comma if delimiters present and >15 tokens, else char), "char", "space", "comma", "alpha".
+pub fn tokenize_symbols(text: str, mode: str) -> (Vec<u64>, Vec<str>) {
+    let m = uncover.util.to_lower_ascii(mode.trim())
+    let raw_toks: Vec<str> = []
+    let t = text.trim()
+
+    let chosen = m.clone()
+    if chosen.is_empty() || chosen == "auto" {
+        let sp_count: u64 = 0
+        let cm_count: u64 = 0
+        for i in 0..t.len() {
+            let c = t.byte(i)
+            if c == ' ' || c == '\t' || c == '\n' { sp_count += 1 }
+            if c == ',' { cm_count += 1 }
+        }
+        if cm_count >= 10 {
+            chosen = "comma"
+        } else if sp_count >= 15 {
+            // Check if average token length is small (e.g. numeric codes "124 22 125" or glyph codes)
+            let parts = t.split(" ")
+            let non_empty: u64 = 0
+            let short_toks: u64 = 0
+            for pp in parts {
+                let s = pp.trim()
+                if !s.is_empty() {
+                    non_empty += 1
+                    if s.len() <= 4 { short_toks += 1 }
+                }
+            }
+            if non_empty >= 15 && short_toks * 10 >= non_empty * 7 {
+                chosen = "space"
+            } else {
+                chosen = "char"
+            }
+        } else {
+            chosen = "char"
+        }
+    }
+
+    if chosen == "alpha" {
+        let up = uncover.util.to_upper_ascii(t)
+        for i in 0..up.len() {
+            let c = up.byte(i)
+            if c >= 'A' && c <= 'Z' {
+                let b = std.bytes.Bytes.with_capacity(1)
+                b.push_byte(c)
+                raw_toks.push(b.to_str() ?? "A")
+            }
+        }
+    } else if chosen == "comma" {
+        for part in t.split(",") {
+            let s = part.trim()
+            if !s.is_empty() { raw_toks.push(s.clone()) }
+        }
+    } else if chosen == "space" {
+        let cur = std.bytes.Bytes.new()
+        for i in 0..t.len() {
+            let c = t.byte(i)
+            if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',' {
+                if !cur.is_empty() {
+                    raw_toks.push(cur.to_str() ?? "")
+                    cur.clear()
+                }
+            } else {
+                cur.push_byte(c)
+            }
+        }
+        if !cur.is_empty() { raw_toks.push(cur.to_str() ?? "") }
+    } else {
+        // UTF-8 codepoint-by-codepoint excluding ASCII whitespace
+        let n = t.len()
+        let i: u64 = 0
+        while i < n {
+            let b0 = t.byte(i)
+            let step: u64 = if b0 < 128u8 {
+                1
+            } else if (b0 & 224u8) == 192u8 && i + 1 < n {
+                2
+            } else if (b0 & 240u8) == 224u8 && i + 2 < n {
+                3
+            } else if (b0 & 248u8) == 240u8 && i + 3 < n {
+                4
+            } else {
+                1
+            }
+            if !(step == 1 && (b0 == ' ' || b0 == '\n' || b0 == '\r' || b0 == '\t')) {
+                let sl: view str = t[i..(i + step)]
+                raw_toks.push(sl.to_owned())
+            }
+            i += step
+        }
+    }
+
+    let sym_to_id: Map<str, u64> = Map.new()
+    let vocab: Vec<str> = []
+    let ids: Vec<u64> = []
+    for tok in raw_toks {
+        if sym_to_id.lookup(tok.clone()) is .Some(existing) {
+            ids.push(existing)
+        } else {
+            let nid = vocab.len()
+            sym_to_id.insert(tok.clone(), nid)
+            vocab.push(tok.clone())
+            ids.push(nid)
+        }
+    }
+    (ids, vocab)
+}
