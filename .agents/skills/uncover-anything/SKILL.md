@@ -2,14 +2,14 @@
 name: uncover-anything
 description: Universal evidence-first investigation, artifact inspection (PDF/Office/ZIP/SQLite/EML/HTML/HAR/images), decipherment & historical cryptanalysis (Kryptos/Enigma/Z340/nomenclators/book ciphers/in-depth reuse), historical research integrity, digital forensics (redaction-box width audits, shredded-strip reassembly, collation, stylometry), scientific archive mining, and formal math verification using a zero-MCP, single-binary pure Blood CLI (`uncover`). Use when investigating unknown scripts, short or classical/machine ciphers, disputed historical claims, leaked or archival PDFs/docs/emails/redactions/shredded strips/databases, manuscript notebooks, cold-case public records, entity/timeline contradictions, financial ledgers, video/image forensics, astronomical/scientific archive anomalies, experimental math conjectures, or claimed Lean 4 proofs. Skip for ordinary software debugging, web app development, or binary/Electron reverse engineering.
 metadata:
-  version: "5.0.0"
+  version: "6.0.0"
 ---
 
 # Uncover Anything
 
 > **Research system, not a discovery marketing system.** Be exceptionally ambitious in investigation and exceptionally conservative in conclusions. Never claim priority, novelty, or guilt beyond the strongest verified evidence.
 
-`uncover-anything` gives coding agents one unified, **zero-MCP-server**, **100% pure Blood** native binary (`uncover`, built with `blood build` using only Blood's built-in `std`) wrapping **37 executable methods (`M01`–`M37`)**, a **universal artifact inspector** (PDF, DOCX/XLSX/PPTX/EPUB, ZIP, SQLite, EML, HTML/HAR, images & binaries), a bundled 165k-word offline English dictionary (`data/english_clean.txt.gz`), and a full native LLVM-compiled historical cryptanalysis & document forensics suite. Zero background servers, zero Python runtime, zero external packages, zero injected tool definitions. Works on Linux, macOS, and Windows.
+`uncover-anything` gives coding agents one unified, **zero-MCP-server**, **100% pure Blood** native binary (`uncover`, built with `blood build` using only Blood's built-in `std`) wrapping **43 executable methods (`M01`–`M43`)**, a **universal artifact inspector** (PDF, DOCX/XLSX/PPTX/EPUB, ZIP, SQLite, EML, HTML/HAR, images & binaries), a bundled 165k-word offline English dictionary (`data/english_clean.txt.gz`), and a full native LLVM-compiled historical, hybrid, stateful, fractionated & mechanical cryptanalysis + document forensics suite. Zero background servers, zero Python runtime, zero external packages, zero injected tool definitions. Works on Linux, macOS, and Windows.
 
 Use normal coding tools for ordinary source repositories, web apps, or software reverse engineering. Activate `uncover-anything` when a claim depends on **primary evidence, artifact forensics, mathematical decodability, historical cryptanalysis, statistical controls, archive provenance, forensic signals, or formal proof integrity**.
 
@@ -34,7 +34,7 @@ uncover init ./case --title "Short Case Title" --question "Exact falsifiable que
 uncover route --target /path/to/target_or_url_or_cipher --question "What is this?"
 ```
 
-Need the exact JSON/CSV input format for any command? Never guess keys — run `uncover schema <command> [subcmd]` (e.g., `uncover schema adjudicate ach`, `uncover schema decipher quagmire-elim`, or `uncover schema --all`). Any engine error returns a structured JSON contract (`error_code`, `retry_class`, `remediation`, `schema_command`).
+Need the exact JSON/CSV input format for any command? Never guess keys — run `uncover schema <command> [subcmd]` (e.g., `uncover schema adjudicate ach`, `uncover schema decipher mitm-hybrid`, or `uncover schema --all`). Any engine error returns a structured JSON contract (`error_code`, `retry_class`, `remediation`, `schema_command`).
 
 ### Target-First Router
 
@@ -43,7 +43,8 @@ Need the exact JSON/CSV input format for any command? Never guess keys — run `
 | PDF, DOCX/XLSX/PPTX/EPUB, ZIP, SQLite, EML, HTML/HAR, binary | **Stage 1/3 (Inspect)** | `uncover inspect --input target.pdf --extract-text --case ./case --summary` | [workflow-and-evidence.md](./references/workflow-and-evidence.md) |
 | Unknown cipher / cryptogram (any length) | **A (Gate + Classify)** | `uncover gate cipher --text "..." --case ./case --summary` & `uncover decipher classify --text "..." --case ./case --summary` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
 | Polyalphabetic / Quagmire / Autokey / Crib Elimination | **A (Cryptanalysis)** | `uncover decipher kasiski --text "..."` → `poly-solve`, `quagmire-elim`, `autokey-scan`, `modular-tower` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
-| Transposition, Z340 diagonal, Enigma, Homophonic, Book, Depth | **A (Cryptanalysis)** | `uncover decipher transpose-scan`, `enigma-scan`, `homophonic-solve`, `book-scan`, `crib-drag`, `depth-attack`, `m10-control` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
+| Hybrid, Masked, Progressive, MITM, Stream, Fractionated & Machines | **A (Cryptanalysis v6)** | `uncover decipher null-shift`, `progressive-scan`, `mitm-hybrid`, `stream-scan`, `fractionate-scan`, `machine-scan`, `m10-control` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
+| Transposition, Z340 diagonal, Enigma, Homophonic, Book, Depth | **A (Cryptanalysis)** | `uncover decipher transpose-scan`, `enigma-scan`, `homophonic-solve`, `book-scan`, `crib-drag`, `depth-attack` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
 | Unknown script / `.atf` / EpiDoc `.xml` / Archaic ledger | **A (Gate / Math)** | `uncover gate script --input corpus.txt --gelb-type III --draws 1000 --seed 42` or `uncover decipher audit-ledger ...` | [decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md) |
 | Messy CSV/records, aliases, timelines | **B (Entity Graph)** | `uncover forensics csv-profile --input records.csv --case ./case --summary` & `uncover graph link ...` | [forensics-and-entities.md](./references/forensics-and-entities.md) |
 | Redacted box width / Shredded strips / Collation / Stylometry | **C (Forensics)** | `uncover forensics redaction-fit --chars 8` · `strip-reassemble --input strips.json` · `collate` · `benford` · `stylometry-attribute` | [forensics-and-entities.md](./references/forensics-and-entities.md) |
@@ -70,9 +71,9 @@ Need the exact JSON/CSV input format for any command? Never guess keys — run `
    - If `STOP_BELOW_UNICITY` or `STOP_NON_LINGUISTIC_SIGNAL` triggers → **halt decoding**, report the proof honestly, and log the result.
    - If `PROCEED_STRUCTURAL_AND_ACCOUNTING_ONLY` → forbid phonetic claims; run accounting/calendar/structural tools only.
 
-3. **Stage 3 — Domain Analysis with Mandatory Controls (`M01`–`M05`, `M10`–`M14`, `M23`–`M37`):**
+3. **Stage 3 — Domain Analysis with Mandatory Controls (`M01`–`M05`, `M10`–`M14`, `M23`–`M43`):**
    - Artifact & document forensics: check PDF incremental `%%EOF` edits, timestamp mismatches, FlateDecode streams, and black-box redaction overlays; audit blacked-out box widths with `forensics redaction-fit` (`M36`, hard multiplicity firewall); reassemble shredded strips with `forensics strip-reassemble` (`M37`) + `decipher visual-join` (`M17`); inspect DOCX tracked changes, XLSX hidden sheets, SQLite WAL, EML SPF/DKIM/DMARC, and JPEG/PNG trailing EOF bytes; run `forensics collate` and `forensics csv-profile`.
-   - Decipherment & historical cryptanalysis: deterministic lookup (`>=50%` coverage) before synthesis; preserve unread signs as `[UNDECIPHERED:...]`; run `decipher classify` (`M23`), `kasiski` (`M24`), exact arbitrary-`26!` `quagmire-elim` (`M26`), indicator-invariant `autokey-scan` (`M27`), `modular-tower` with frozen-crib blind holdout (`M28`), `crib-drag` (`M29`), and `depth-attack` (`M30`) BEFORE heuristic search; use `poly-solve` (`M25`), `transpose-scan` (`M31`, `--score english|homophonic`), `homophonic-solve` (`M32`, EN/DE/FR/LA), `book-scan` (`M33`), and `enigma-scan` (`M35`); gate negative sweeps with `decipher m10-control` (`M34`) + shuffled null + `--seed`.
+   - Decipherment & historical cryptanalysis: deterministic lookup (`>=50%` coverage) before synthesis; preserve unread signs as `[UNDECIPHERED:...]`; run `decipher classify` (`M23`), `kasiski` (`M24`), exact arbitrary-`26!` `quagmire-elim` (`M26`), indicator-invariant `autokey-scan` (`M27`), `modular-tower` with frozen-crib blind holdout (`M28`), `crib-drag` (`M29`), `depth-attack` (`M30`), and v6.0 hybrid/stateful/machine eliminators — `null-shift` (`M38`), `progressive-scan` (`M39`), `mitm-hybrid` (`M40`, incl. exact semi-arbitrary `26!` Q4 & Hill 2×2), `stream-scan` (`M41`, CBC/LCG/integrated/double-autokey), `fractionate-scan` (`M42`, Slidefair/Portax/Playfair/Conjugated & `2×13` Bifid), `machine-scan` (`M43`, Wheatstone/M-209/M-94/Non-Reflecting Rotors/Chaocipher) — BEFORE heuristic search; use `poly-solve` (`M25`), `transpose-scan` (`M31`), `homophonic-solve` (`M32`), `book-scan` (`M33`), and `enigma-scan` (`M35`); gate negative sweeps with `decipher m10-control` (`M34`, 13 families) + shuffled null + `--seed`.
    - Entity graphs: probabilistic phonetic/EM linkage; bi-temporal edges (`valid_from`/`valid_to` + `ingested_at`); distinguish `planned` vs. `completed` events; use `temporal-components --cutoff` to prevent future leakage.
    - Forensics: open-set stylometry (`<2,000`-word warning); Benford firewall (`N>=50`, span `>=1.5` dex); triage signals ≠ proof.
    - Scientific archives: reject sentinels/`EARTH-CALIB`/chip gaps; `>=30` matched control positions; bidirectional peer census; dense period sweep; blackbody energy balance.
@@ -85,7 +86,7 @@ Need the exact JSON/CSV input format for any command? Never guess keys — run `
    - Register claims with `uncover claim add ./case ...`, generate scaffolding via `uncover scaffold-audit ./case`, then run `uncover integrity full-audit --manifest ./case/audits/publication_manifest.json --report ./case/report_draft.md --case ./case --summary`.
    - **Default to `NOVELTY_UNVERIFIED`** whenever material gaps remain. Never assign numerical probabilities to originality.
 
-5. **Stage 5 — Orthogonal ACH, Report Linting & Hard Publication Gate (`M16`):**
+5. **Stage 5 — Orthogonal ACH, Report Linter & Hard Publication Gate (`M16`):**
    - Run `uncover adjudicate ach --input ./case/audits/ach_case.json --case ./case --summary`. Never pit compatible propositions against each other; include mandatory `null` and `deception` hypotheses; collapse duplicate `root_source_id` and `physical_collection_id`.
    - Run `uncover report-check ./case --report ./case/report_draft.md` to verify every cited `EVID-NNN` exists, every open `UNK-NNN` is visible, and no prohibited certainty/priority phrases appear.
    - Run **`uncover adjudicate publication-gate --manifest ./case/audits/publication_manifest.json --report ./case/report_draft.md --case ./case --summary`**. If `BLOCKED`, revise claims/scope and re-run — never ship a blocked headline.
@@ -111,7 +112,7 @@ Need the exact JSON/CSV input format for any command? Never guess keys — run `
 ## Read only the relevant guide
 
 - Case workspaces, universal inspector, `--case`/`--summary`/`--max-bytes`, `M15`/`M16`: [references/workflow-and-evidence.md](./references/workflow-and-evidence.md)
-- Ancient scripts, fragment joins, accounting/khipus, calendars & native Blood v5.0 cryptanalysis (`M01`–`M14`, `M23`–`M35`): [references/decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md)
+- Ancient scripts, fragment joins, accounting/khipus, calendars & native Blood v6.0 cryptanalysis (`M01`–`M14`, `M23`–`M35`, `M38`–`M43`): [references/decipherment-and-ciphers.md](./references/decipherment-and-ciphers.md)
 - Probabilistic entity linkage, bi-temporal graphs, redaction-box audits (`M36`), shredded-strip reassembly (`M37`), collation, CSV profiling, stylometry, Benford, video/solar/material forensics: [references/forensics-and-entities.md](./references/forensics-and-entities.md)
 - Multi-epoch scientific archives, math eval, LLL holdouts & Lean 4 proof audits: [references/science-and-math.md](./references/science-and-math.md)
 - 11-field claim registry, 6-dim/7-class originality, source lineage, orthogonal ACH, 9-question review & publication gate: [references/integrity-and-publication-gate.md](./references/integrity-and-publication-gate.md)

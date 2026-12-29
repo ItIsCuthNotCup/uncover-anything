@@ -897,7 +897,7 @@ priv fn char_accuracy(a: Vec<u8>, b: Vec<u8>) -> f64 {
     ok.to_f64() / n.to_f64()
 }
 
-pub fn cmd_m10_control(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+pub fn cmd_m10_control(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, std.sys.Env } {
     let p = uncover.util.parse_args(argv, [])
     let fam = uncover.util.to_lower_ascii(p.get_or("--family", "all"))
     let len_req = uncover.util.parse_u64_or(p.get_or("--length", "180"), 180)
@@ -1030,6 +1030,153 @@ pub fn cmd_m10_control(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys
         ])
         let pass = r.exit_code == 0 && r.json.contains("KEY_REUSE_IN_DEPTH_DETECTED")
         results.push(("venona_depth_reuse", pass, "detected exact OTP key reuse in depth"))
+    }
+
+    // 8. M38 Null-Shift Masked KA-Vigenere (3 nulls inserted between crib blocks, P=7)
+    if fam == "all" || fam == "null-shift" {
+        let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+        let kw = uncover.crypto_lang.extract_alpha("SHADOWS")
+        // Build 97-char plaintext with cribs at 21..33 and 63..73; insert 3 null-key skips at pos 40,41,42
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let ct: Vec<u8> = []
+        let kidx: u64 = 0
+        for i in 0..97u64 {
+            if i == 40u64 || i == 41u64 || i == 42u64 {
+                ct.push(22u8) // W null, does not advance key index!
+            } else {
+                let pi = inv[pt97[i].to_u64()].to_u64()
+                let ki = inv[kw[kidx % 7u64].to_u64()].to_u64()
+                ct.push(fwd[(pi + ki) % 26u64])
+                kidx += 1
+            }
+        }
+        let r = uncover.crypto_hybrid_mask.cmd_null_shift([
+            "--text", uncover.crypto_lang.alpha_to_str(ct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK",
+            "--max-nulls", "6", "--max-period", "10", "--trigger", "Z",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("KA mode=0 P=7 nulls=3")
+        results.push(("m38_null_shift_masked_p7", pass, "detected exact 3-null shift KA-Vig P=7"))
+    }
+
+    // 9. M39 Progressive-Key Polyalphabetic (KA-Vig P=7, B=7, step S=3)
+    if fam == "all" || fam == "progressive" {
+        let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+        let kw = uncover.crypto_lang.extract_alpha("SHADOWS")
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let ct: Vec<u8> = []
+        for i in 0..97u64 {
+            let pi = inv[pt97[i].to_u64()].to_u64()
+            let ki = (inv[kw[i % 7u64].to_u64()].to_u64() + ((i / 7u64) * 3u64)) % 26u64
+            ct.push(fwd[(pi + ki) % 26u64])
+        }
+        let r = uncover.crypto_hybrid_mask.cmd_progressive_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(ct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK",
+            "--max-period", "10", "--max-block", "10",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("KA m=0 P=7 B=7 S=3")
+        results.push(("m39_progressive_key_p7_s3", pass, "detected exact progressive key KA P=7 B=7 S=3"))
+    }
+
+    // 10. M40 MITM Non-Commutative 2-Layer (KA arbitrary P=11 -> AZ Beaufort BERLIN, lcm=66!)
+    if fam == "all" || fam == "mitm" {
+        let (ka_f, ka_i) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let k11: Vec<u64> = [3u64, 17u64, 5u64, 22u64, 9u64, 14u64, 1u64, 25u64, 8u64, 19u64, 11u64]
+        let kw2 = uncover.crypto_lang.extract_alpha("BERLIN")
+        let ct: Vec<u8> = []
+        for i in 0..97u64 {
+            let m = ka_f[(ka_i[pt97[i].to_u64()].to_u64() + k11[i % 11u64]) % 26u64].to_u64()
+            let k2 = kw2[i % 6u64].to_u64()
+            ct.push(((k2 + 26u64 - m) % 26u64).to_u8())
+        }
+        let r = uncover.crypto_hybrid_mask.cmd_mitm_hybrid([
+            "--text", uncover.crypto_lang.alpha_to_str(ct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK",
+            "--mode", "double-poly", "--keywords", "BERLIN,SHADOW", "--max-period", "12",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("L1=KA(P=11,m=0) -> L2=AZ(BERLIN,m=1)")
+        results.push(("m40_mitm_noncomm_lcm66", pass, "peeled 2-layer KA(P=11)->AZ-Beau(BERLIN)"))
+    }
+
+    // 11. M41 CBC Chained Periodic (KA, L=1, P=8 ABSCISSA)
+    if fam == "all" || fam == "stream" {
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let ct = uncover.crypto_stream_machine.cbc_encrypt(pt97, uncover.crypto_lang.extract_alpha("ABSCISSA"), 1u64, 5u64, "KRYPTOS")
+        let r = uncover.crypto_stream_machine.cmd_stream_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(ct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK",
+            "--max-period", "10", "--max-lag", "4",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("CBC(KA,L=1,P=8")
+        results.push(("m41_cbc_chained_ka_p8", pass, "detected exact CBC-KA L=1 P=8"))
+    }
+
+    // 12. M42 Conjugated Matrix Bifid (KRYPTOS / PALIMPSEST, P=7)
+    if fam == "all" || fam == "fractionate" {
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let ct = uncover.crypto_stream_machine.conjugated_bifid_encrypt(pt97, "KRYPTOS", "PALIMPSEST", 7u64)
+        let r = uncover.crypto_stream_machine.cmd_fractionate_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(ct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK",
+        ])
+        let pass = r.exit_code == 0 && r.json.contains("ConjBifid(KRYPTOS/PALIMPSEST,P=7")
+        results.push(("m42_conjugated_bifid_p7", pass, "recovered exact Conjugated Bifid KRYPTOS/PALIMPSEST P=7"))
+    }
+
+    // 13. M43 Wheatstone Cipher Disc + Non-Reflecting 2-Rotor + Chaocipher (3-in-1 positive control)
+    if fam == "all" || fam == "machine" {
+        let pt97: Vec<u8> = []
+        for i in 0..97u64 { pt97.push(prose[i]) }
+        let c1_w = uncover.crypto_lang.extract_alpha("EASTNORTHEAST")
+        let c2_w = uncover.crypto_lang.extract_alpha("BERLINCLOCK")
+        for i in 0..c1_w.len() { pt97[21u64 + i] = c1_w[i] }
+        for i in 0..c2_w.len() { pt97[63u64 + i] = c2_w[i] }
+        let wct = uncover.crypto_stream_machine.wheatstone_encrypt(pt97.clone(), "AZ", "KRYPTOS")
+        let rw = uncover.crypto_stream_machine.cmd_machine_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(wct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK", "--machine", "wheatstone",
+        ])
+        let rct = uncover.crypto_stream_machine.nonrefl_2rotor_transform(pt97.clone(), 4u64, 0u64, 11u64, 5u64, true)
+        let rr = uncover.crypto_stream_machine.cmd_machine_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(rct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK", "--machine", "nonrefl-rotor",
+        ])
+        let cct = uncover.crypto_stream_machine.chaocipher_transform(pt97, "KRYPTOS", "PALIMPSEST", true)
+        let rc = uncover.crypto_stream_machine.cmd_machine_scan([
+            "--text", uncover.crypto_lang.alpha_to_str(cct),
+            "--cribs", "21:EASTNORTHEAST,63:BERLINCLOCK", "--machine", "chaocipher",
+        ])
+        let pass = rw.exit_code == 0 && rw.json.contains("Wheatstone(outer=AZ,inner=KRYPTOS")
+            && rr.exit_code == 0 && rr.json.contains("NonRefl2Rotor(r1=4,r2=0,p1=11,p2=5)")
+            && rc.exit_code == 0 && rc.json.contains("Chaocipher(L=KRYPTOS,R=PALIMPSEST")
+        results.push(("m43_wheatstone_rotor_chaocipher", pass, "verified Wheatstone + NonRefl2Rotor + Chaocipher"))
     }
 
     let passed: u64 = 0

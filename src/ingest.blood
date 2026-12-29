@@ -81,7 +81,7 @@ pub fn run_ingest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs, 
     uncover.util.push_json_str(mut pb, ret_status)
     pb.push_str(",\"prov:generatedAtTime\":")
     uncover.util.push_json_str(mut pb, now_iso)
-    pb.push_str(",\"prov:wasGeneratedBy\":{\"uncover:toolVersion\":\"uncover-blood/5.0.0\",\"uncover:notes\":")
+    pb.push_str(",\"prov:wasGeneratedBy\":{\"uncover:toolVersion\":\"uncover-blood/6.0.0\",\"uncover:notes\":")
     uncover.util.push_json_str(mut pb, notes)
     pb.push_str(",\"prov:wasAssociatedWith\":{\"uncover:agentName\":")
     uncover.util.push_json_str(mut pb, agent)

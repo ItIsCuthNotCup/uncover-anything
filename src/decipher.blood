@@ -28,7 +28,14 @@ pub fn run_decipher(subcmd: str, argv: Vec<str>) -> uncover.util.CmdResult needs
     if subcmd == "book-scan" { return uncover.crypto_transp_hom.cmd_book_scan(argv) }
     if subcmd == "m10-control" { return uncover.crypto_transp_hom.cmd_m10_control(argv) }
     if subcmd == "enigma-scan" { return uncover.crypto_enigma_forensics.cmd_enigma_scan(argv) }
-    uncover.util.err_result(2, "ANALYSIS", "decipher ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown decipher subcommand '${subcmd}'.", "Use ground, fragment-join, visual-join, audit-ledger, verify-calendar, algebraic-crib, geometry-anomalies, initialism-bayes, calibrated-solve, classify, kasiski, poly-solve, quagmire-elim, autokey-scan, modular-tower, crib-drag, depth-attack, transpose-scan, homophonic-solve, book-scan, enigma-scan, or m10-control.")
+    // v6.0 Hybrid, Masked, Progressive, MITM, Stateful Stream, Fractionated & Mechanical Machine Suite (M38-M43)
+    if subcmd == "null-shift" { return uncover.crypto_hybrid_mask.cmd_null_shift(argv) }
+    if subcmd == "progressive-scan" { return uncover.crypto_hybrid_mask.cmd_progressive_scan(argv) }
+    if subcmd == "mitm-hybrid" { return uncover.crypto_hybrid_mask.cmd_mitm_hybrid(argv) }
+    if subcmd == "stream-scan" { return uncover.crypto_stream_machine.cmd_stream_scan(argv) }
+    if subcmd == "fractionate-scan" { return uncover.crypto_stream_machine.cmd_fractionate_scan(argv) }
+    if subcmd == "machine-scan" { return uncover.crypto_stream_machine.cmd_machine_scan(argv) }
+    uncover.util.err_result(2, "ANALYSIS", "decipher ${subcmd}", "unknown_subcommand", "user_input", true, "Unknown decipher subcommand '${subcmd}'.", "Use ground, fragment-join, visual-join, audit-ledger, verify-calendar, algebraic-crib, geometry-anomalies, initialism-bayes, calibrated-solve, classify, kasiski, poly-solve, quagmire-elim, autokey-scan, modular-tower, crib-drag, depth-attack, transpose-scan, homophonic-solve, book-scan, enigma-scan, null-shift, progressive-scan, mitm-hybrid, stream-scan, fractionate-scan, machine-scan, or m10-control.")
 }
 
 priv fn cmd_ground(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {

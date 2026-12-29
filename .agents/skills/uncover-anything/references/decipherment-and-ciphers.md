@@ -91,3 +91,25 @@ uncover decipher book-scan --mode book --corpus declaration.txt --text "115, 73,
 uncover decipher enigma-scan --text "..." --rotors 2-4-1 --reflector B --crib "WEATHERREPORT" --crib-pos 0 --case ./case --summary
 uncover decipher m10-control --family all --length 180 --seed 42 --case ./case --summary
 ```
+
+## 6. v6.0 Hybrid, Masked, Progressive, MITM, Stateful Stream, Fractionated & Mechanical Machine Suite (`M38`–`M43`)
+
+Distilled directly from **Kryptos K4 Waves 7–13** (`>10³²` effective keys including exact semi-arbitrary `26!` Quagmire IV, `918B` Wheatstone Disc pairs, `61M` MITM non-commutative double-poly checks, `2.68M`-letter Howard Carter Vols. 1–3 + Griffith Diaries corpus, and `13/13` M10 positive controls):
+
+- **`decipher null-shift` (`M38`):** Arbitrary inter-crib null-insertion masking (`d2 = 0..max_nulls`) across `AZ`/`KA` Vig/Beau/VarBeau + exact arbitrary-`26!` Q1/Q2 DSU + 26-trigger Interrupted-Key (`3` reset styles × segment-progressive `S = 0..25`).
+- **`decipher progressive-scan` (`M39`):** Progressive-Key (`K[(i+off)%P] + S*floor((i+off)/B)`) across `AZ`/`KA` + exact `26!` Q1 DSU + authentic **Phillips 8-Square** 5×5 Polybius transform with automatic `26/26` distinct-letter exclusion gate.
+- **`decipher mitm-hybrid` (`M40`):** Meet-in-the-Middle 2-system compound cipher peeler — peels Layer-2 keywords (`--keywords` or `--dict` bundled 165k wordlist) against: (a) non-commutative opposite-alphabet arbitrary `P = 2..14`, (b) exact **Hill 2×2** & **Affine-Hill 2×2** (`C = M*P + b mod 26`), (c) indicator-invariant **CTAK** (`L = 1..14, ALL d = 0..25`), and (d) **Exact Semi-Arbitrary `26!` Quagmire IV** (`fixed keyed Ac × ALL 4×10²⁶ arbitrary Ap`).
+- **`decipher stream-scan` (`M41`):** **CBC/CFB Chained Periodic** (`AZ`/`KA` + exact `26!` DSU), **1st-Order Integrated Periodic Wheel-Stepping** (`k_i = k_{i-1} + S[i%P]`), **2-Adic & General Mod-M LCG** (`M ∈ {16, 26, 32}`, arbitrary-`26!` bijection), and **Double Autokey** (`CTAK/PTAK → CTAK`, all `d1, d2 = 0..25`).
+- **`decipher fractionate-scan` (`M42`):** **Slidefair** exact pair invariant, **Seriated Playfair** fixed-point impossibility gate, **Authentic Portax** (`26/26` compatible), **Conjugated Matrix Bifid** (`S1 ≠ S2`, encrypt/decrypt/crib-check), and **26-Letter `2×13` Rectangular Bifid**.
+- **`decipher machine-scan` (`M43`):** **Wheatstone Cipher Disc** (`27/26` adjacent-step algebraic invariant), **Authentic Hagelin M-209** (`6`-wheel `26/25/23/21/19/17` + `27`-bar lug cage), **US Army M-94 / Jefferson Cylinder** fixed-point impossibility gate, **Non-Reflecting 2-Rotor Stepping Machine** (fixed points allowed!), and **Authentic Byrne Chaocipher (1918)** self-permuting L/R wheels.
+
+```bash
+uncover decipher null-shift --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --max-nulls 29 --case ./case --summary
+uncover decipher progressive-scan --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --case ./case --summary
+uncover decipher mitm-hybrid --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --mode all --dict --case ./case --summary
+uncover decipher stream-scan --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --case ./case --summary
+uncover decipher fractionate-scan --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --case ./case --summary
+uncover decipher machine-scan --text "..." --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --machine all --case ./case --summary
+uncover decipher m10-control --family all --length 180 --seed 42 --case ./case --summary
+```
+

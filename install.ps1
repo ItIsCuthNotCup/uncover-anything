@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Native Windows PowerShell installer for Uncover Anything (v5.0.0, pure Blood).
+  Native Windows PowerShell installer for Uncover Anything (v6.0.0, pure Blood).
 .DESCRIPTION
   Compiles the native `uncover.exe` binary via `blood build`, installs the bundled
   165k offline wordlist, and copies the uncover-anything Agent Skill for Claude Code,

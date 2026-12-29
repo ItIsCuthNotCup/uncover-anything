@@ -345,3 +345,57 @@ test "v5.0 Enigma I crack, M10 positive controls, Beale book cipher, redaction f
     }
 }
 
+test "v6.0 hybrid, masked, progressive, MITM, stateful stream, fractionated & mechanical machine suite (M38-M43)" {
+    provide { std.sys.Host } {
+        let k4 = "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR"
+        let cribs = "21:EASTNORTHEAST,63:BERLINCLOCK"
+
+        // M38: Null-shift & Interrupted-Key on K4 -> 0 hits
+        let r38 = uncover.crypto_hybrid_mask.cmd_null_shift(["--text", k4.clone(), "--cribs", cribs.clone(), "--max-nulls", "29", "--max-period", "14", "--trigger", "W"])
+        assert r38.exit_code == 0
+        assert r38.json.contains("ELIMINATED_NULL_MASKING_AND_INTERRUPTED_KEYS")
+
+        // M39: Progressive-Key & Phillips 8-Square round-trip + K4 elimination
+        let r39_enc = uncover.crypto_hybrid_mask.cmd_progressive_scan(["--mode", "phillips", "--encrypt", "--key", "KRYPTOS", "--text", "EASTNORTHEASTBERLINCLOCK"])
+        assert r39_enc.exit_code == 0
+        assert r39_enc.json.contains("PHILLIPS_TRANSFORM_COMPLETE")
+        let r39 = uncover.crypto_hybrid_mask.cmd_progressive_scan(["--text", k4.clone(), "--cribs", cribs.clone(), "--max-period", "14", "--max-block", "16"])
+        assert r39.exit_code == 0
+        assert r39.json.contains("\"phillips_5x5_algebraically_excluded_by_26_letters\": true")
+        assert r39.json.contains("ELIMINATED_PROGRESSIVE_KEYS_AND_PHILLIPS")
+
+        // M40: MITM 2-System Compound Peeler & Exact Semi-Arbitrary 26! Quagmire IV on K4
+        let r40 = uncover.crypto_hybrid_mask.cmd_mitm_hybrid(["--text", k4.clone(), "--cribs", cribs.clone(), "--mode", "all", "--max-period", "12"])
+        assert r40.exit_code == 0
+        assert r40.json.contains("ELIMINATED_MITM_2SYSTEM_AND_SEMI_ARBITRARY_Q4")
+
+        // M41: Stream/CBC/Integrated-Wheel/LCG/Double-Autokey on K4
+        let r41 = uncover.crypto_stream_machine.cmd_stream_scan(["--text", k4.clone(), "--cribs", cribs.clone(), "--max-period", "12", "--max-lag", "6"])
+        assert r41.exit_code == 0
+        assert r41.json.contains("ELIMINATED_CBC_INTEGRATED_LCG_AND_DOUBLE_AUTOKEY")
+
+        // M42: Slidefair/Seriated-Playfair/Portax/Conjugated-Bifid/2x13-Bifid on K4
+        let r42 = uncover.crypto_stream_machine.cmd_fractionate_scan(["--text", k4.clone(), "--cribs", cribs.clone()])
+        assert r42.exit_code == 0
+        assert r42.json.contains("\"seriated_playfair_algebraically_impossible\": true")
+        assert r42.json.contains("ELIMINATED_SLIDEFAIR_PORTAX_PLAYFAIR_AND_BIFID")
+
+        // M43: Wheatstone/M-94/NonRefl-2Rotor/Chaocipher on K4 + M-209 roundtrip involution check
+        let r43 = uncover.crypto_stream_machine.cmd_machine_scan(["--text", k4, "--cribs", cribs, "--machine", "all"])
+        assert r43.exit_code == 0
+        assert r43.json.contains("\"m94_cylinder_algebraically_impossible\": true")
+        assert r43.json.contains("ELIMINATED_WHEATSTONE_M94_NONREFL_ROTOR_AND_CHAOCIPHER")
+        let pt_m209 = uncover.crypto_lang.extract_alpha("WEATHERREPORTBERLINCLOCK")
+        let ct_m209 = uncover.crypto_stream_machine.m209_transform(pt_m209.clone(), [0u64, 3u64, 7u64, 2u64, 11u64, 5u64], 42u64)
+        let dec_m209 = uncover.crypto_stream_machine.m209_transform(ct_m209, [0u64, 3u64, 7u64, 2u64, 11u64, 5u64], 42u64)
+        assert uncover.crypto_lang.alpha_to_str(dec_m209) == "WEATHERREPORTBERLINCLOCK"
+
+        // Full 13/13 M10 positive control suite check
+        let m10_all = uncover.crypto_transp_hom.cmd_m10_control(["--family", "all", "--length", "180", "--seed", "42"])
+        assert m10_all.exit_code == 0
+        assert m10_all.json.contains("\"passed\": 13")
+        assert m10_all.json.contains("\"total\": 13")
+    }
+}
+
+

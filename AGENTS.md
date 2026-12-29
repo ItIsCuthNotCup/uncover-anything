@@ -1,10 +1,10 @@
 # AGENTS.md — Repository Guidance for `uncover-anything`
 
-This repository ships the **`uncover-anything`** Agent Skill and a **100% pure Blood (`v5.0.0`)** zero-MCP native CLI (`uncover`).
+This repository ships the **`uncover-anything`** Agent Skill and a **100% pure Blood (`v6.0.0`)** zero-MCP native CLI (`uncover`).
 
 - **Canonical skill path:** `.agents/skills/uncover-anything/SKILL.md`
 - **Blood package manifest:** `package.blood` (`entry: "uncover.main"`)
-- **Pure Blood source modules:** `src/*.blood` (16 modules + `src/tests.blood`, built using only Blood's built-in `std` — zero external packages, zero Python runtime)
+- **Pure Blood source modules:** `src/*.blood` (23 modules + `src/tests.blood`, 43 methods `M01`–`M43`, built using only Blood's built-in `std` — zero external packages, zero Python runtime)
 - **Bundled offline wordlist:** `data/english_clean.txt.gz` (and `.agents/skills/uncover-anything/data/english_clean.txt.gz`)
 - **Progressive-disclosure references:** `.agents/skills/uncover-anything/references/`
 

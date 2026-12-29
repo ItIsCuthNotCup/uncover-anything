@@ -20,32 +20,40 @@ Inspect real-world PDFs, Office docs, emails, SQLite databases, archives, and me
 
 ## Why Pure Blood & Zero MCP?
 
-Inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea) and [leanrea](https://github.com/aicodeking/leanrea), **Uncover Anything v5.0** is written **100% in [Blood](https://blood-lang.org/)** — compiling directly via LLVM into a single ~2.4 MB native binary with zero Python runtime, zero external packages, and zero MCP servers.
+Inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea) and [leanrea](https://github.com/aicodeking/leanrea), **Uncover Anything v6.0** is written **100% in [Blood](https://blood-lang.org/)** — compiling directly via LLVM into a single ~2.5 MB native binary with zero Python runtime, zero external packages, and zero MCP servers.
 
-|  | Heavy MCP Stack | **`uncover-anything` v5.0 (Pure Blood)** |
+|  | Heavy MCP Stack | **`uncover-anything` v6.0 (Pure Blood)** |
 | :--- | :--- | :--- |
 | Server / runtime setup | Background MCP server + Python/Node deps | **Single native binary** (`blood build`, Blood `std` only — Linux/macOS/Windows) |
 | Tools injected at startup | Dozens–hundreds of schemas | **0** (uses shell + built-in `uncover schema`) |
-| Bundled engines & data | External binaries / OS dicts | **21 Blood modules (`M01`–`M37`) + native LLVM cryptanalysis & Enigma/Z340/redaction/shredded-strip engines + 165k gzipped offline wordlist** |
+| Bundled engines & data | External binaries / OS dicts | **23 Blood modules (`M01`–`M43`) + native LLVM hybrid/MITM/stateful/machine cryptanalysis & Enigma/Z340/redaction/shredded-strip engines + 165k gzipped offline wordlist** |
 | Deterministic effect testing | Flaky tempdirs & system clocks | **Typed algebraic effects** (`std.sys.MemFs` + `std.sys.Clock.Fixed` + `std.Tape`) |
 | Real-world file support | Narrow specialist formats | **PDF (FlateDecode/redactions), DOCX/XLSX/PPTX/EPUB, ZIP, SQLite, EML, HTML/HAR, CSV, JSON, shredded strips, media** |
 | Evidence & unknowns tracking | Ephemeral chat memory | **Append-only SHA-256 `evidence_ledger.ndjson` + `sources/claims/unknowns`** |
-| Publication discipline | Free-form LLM prose | **Machine-enforced `report-check`, `publication-gate`, `m10-control` & `NOVELTY_UNVERIFIED` default** |
+| Publication discipline | Free-form LLM prose | **Machine-enforced `report-check`, `publication-gate`, 13-family `m10-control` & `NOVELTY_UNVERIFIED` default** |
 
 > **Core principle:** *Uncover is a research system, not a discovery marketing system.* Be exceptionally ambitious in investigation and exceptionally conservative in conclusions.
 
 ---
 
-## What's New in v5.0 (15 Pure-Blood Tools: `M23`–`M37`)
+## What's New in v6.0 (6 New Pure-Blood Cryptanalysis Engines: `M38`–`M43` · 43 Methods Total)
 
-Engineered directly from **27 landmark historical cracked codes** (Kryptos K1–K3, Enigma I/M3, Lorenz SZ40/42, VENONA, Zodiac Z408/Z340, Mary Queen of Scots, Napoleon 1809, Copiale/Borg, Beale #2, ADFGVX, VIC), **Kryptos K4 exact elimination breakthroughs**, and frontier FOIA/document forensics:
+Distilled directly from **Kryptos K4 Waves 7–13** (`>10³²` effective keys incl. exact semi-arbitrary `26!` Quagmire IV, `918B` Wheatstone Disc pairs, `61M` MITM non-commutative double-poly layers, `2.68M`-letter Howard Carter Vols. 1–3 + Griffith Diaries corpus, and **13/13 automated M10 positive controls**):
 
-- **Cracks Real CIA Kryptos K1, K2 & K3 100% natively in Blood:** `decipher poly-solve --alphabet KRYPTOS --dict` recovers K1 (`PALIMPSEST`), blind `poly-solve` recovers K2 (`ABSCISSA`, no period needed!), and blind `transpose-scan --families matrix` cracks K3 (`SLOWLYDESPARATLYSLOWLY...`).
-- **Reproduces Kryptos K4's 2-Adic Tower & Exact `26!` Proofs in `<50 ms`:** `decipher modular-tower` reproduces `(C_i + 7i) mod 2^k` (`[11, 9, 8, 6, 4]`, sum `34`) + frozen-crib blind holdout (`r4 = 0.945`, `r8 = 0.786`, joint `p = 0.0040`); `decipher quagmire-elim` proves arbitrary-`26!` (`4×10²⁶` alphabets) Quagmire I/II exclusions via Disjoint-Set Union; `decipher autokey-scan` sweeps all 26 indicator alignments `d=0..25`.
+- **Null-Insertion Masking & Interrupted-Key Eliminator (`M38`, `decipher null-shift`):** Sweeps arbitrary inter-crib null shifts (`d2 = 0..29`, `AZ`/`KA` + exact `26!` Q1/Q2 DSU) and all 26 ciphertext trigger letters × 3 reset styles × segment-progressive shifts `S = 0..25`.
+- **Progressive-Key & Authentic Phillips 8-Square (`M39`, `decipher progressive-scan`):** Tests `K[(i+off)%P] + S*floor((i+off)/B)` (`AZ`/`KA` + exact `26!` DSU) plus authentic 8-square progressive Phillips encrypt/decrypt and a `26/26` distinct-letter exclusion gate.
+- **Meet-in-the-Middle 2-System Peeler & Exact Semi-Arbitrary `26!` Quagmire IV (`M40`, `decipher mitm-hybrid`):** Peels Layer-2 dictionary/domain keywords against non-commutative opposite-alphabet arbitrary `P = 2..14`, exact Hill/Affine-Hill `2×2`, indicator-invariant CTAK, and proves exact semi-arbitrary `26!` Quagmire IV (`fixed keyed Ac × ALL 4×10²⁶ arbitrary Ap`).
+- **Stateful Streams, CBC/CFB, Integrated Wheels, 2-Adic LCGs & Double Autokey (`M41`, `decipher stream-scan`):** Eliminates/detects CBC/CFB chained periodic (`AZ`/`KA` + exact `26!` DSU), 1st-order integrated periodic wheel-stepping (`k_i = k_{i-1} + S[i%P]`), mod-`16/26/32` LCGs, and 2-layer autokey (`CTAK/PTAK → CTAK`).
+- **Digraphic & Fractionated Suite (`M42`, `decipher fractionate-scan`):** Exact Slidefair pair invariant, Seriated Playfair fixed-point gate, authentic 26-letter Portax, Conjugated Matrix Bifid (`S1 ≠ S2`), and 26-letter `2×13` rectangular Bifid.
+- **Mechanical & Dynamic-Alphabet Machine Suite (`M43`, `decipher machine-scan`):** Wheatstone Cipher Disc (`27/26` adjacent-step invariant), authentic WWII Hagelin M-209 (`6`-wheel `26/25/23/21/19/17` + `27`-bar lug cage), US Army M-94 cylinder fixed-point gate, non-reflecting 2-rotor stepping machine (fixed points allowed!), and Byrne's 1918 Chaocipher.
+- **13-Family Automated M10 Positive-Control Harness (`M34`, `decipher m10-control`):** Expanded from 7 to **13/13 blind positive controls PASS** in `<2 s`.
+
+### Highlights from v5.0 (`M23`–`M37`)
+
+- **Cracks Real CIA Kryptos K1, K2 & K3 100% natively in Blood:** `decipher poly-solve --alphabet KRYPTOS --dict` recovers K1 (`PALIMPSEST`), blind `poly-solve` recovers K2 (`ABSCISSA`), and blind `transpose-scan --families matrix` cracks K3 (`SLOWLYDESPARATLYSLOWLY...`).
+- **Reproduces Kryptos K4's 2-Adic Tower & Exact `26!` Proofs in `<50 ms`:** `decipher modular-tower` reproduces `(C_i + 7i) mod 2^k` (`[11, 9, 8, 6, 4]`, sum `34`) + frozen-crib blind holdout (`r4 = 0.945`, `r8 = 0.786`, joint `p = 0.0040`); `decipher quagmire-elim` proves arbitrary-`26!` Quagmire I/II exclusions via DSU; `decipher autokey-scan` sweeps all 26 indicator alignments `d=0..25`.
 - **Cracks Authentic 3-Rotor Enigma I in `<30 ms`:** `decipher enigma-scan` implements historical Rotors I–V, UKW-B/C, exact `Q/E/V/J/Z` double-stepping, plugboard, and sweeps 17,576 positions/triple natively.
-- **Exposes Z340 Diagonals & VENONA In-Depth Reuse:** `decipher transpose-scan --score homophonic` detects period-19 Z340 2D diagonals via bigram-repeat maximization; `decipher depth-attack` catches shifted OTP/running-key reuse; `decipher homophonic-solve` (`en`/`de`/`fr`/`la`) and `decipher book-scan` cover nomenclators, Beale #2 book ciphers, and Polybius/ADFGVX/VIC.
-- **Zero-Vigilante Redaction Auditing & Shredded-Strip Reconstruction:** `forensics redaction-fit` (`M36`) audits proportional/monospace redaction box widths across the bundled 165k wordlist or custom rosters and blocks single-name guessing (`STOP_AMBIGUOUS_REDACTION_WIDTH_TOO_MANY_FITS`); `forensics strip-reassemble` (`M37`) restores scrambled vertical strips via empirical 26×26 bigrams + trigrams + margin scoring.
-- **Automated 7-Family M10 Positive-Control Harness (`M34`):** `uncover decipher m10-control --family all` verifies blind recovery across 7 cipher families in `<2 s` before trusting any negative elimination sweep.
+- **Exposes Z340 Diagonals, VENONA Depth Reuse, Redaction Boxes & Shredded Strips:** `transpose-scan --score homophonic`, `depth-attack`, `homophonic-solve`, `book-scan`, `forensics redaction-fit` (`M36`), and `forensics strip-reassemble` (`M37`).
 
 ---
 
@@ -113,11 +121,14 @@ uncover route --target examples/cipher_unicity/z13_sample.txt
 uncover gate cipher --input examples/cipher_unicity/z13_sample.txt \
   --cipher-model homophonic --alphabet-size 26 --case ./my-case --summary
 
-# 4. Classify any cipher & run exact arbitrary-26! or 2-adic modular-tower diagnostics (Kryptos K4 example)
+# 4. Classify any cipher & run exact arbitrary-26!, 2-adic tower, MITM & machine checks (Kryptos K4 example)
 uncover decipher classify --text "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR"
 uncover decipher modular-tower \
   --text "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR" \
   --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --draws 1000 --seed 42
+uncover decipher mitm-hybrid \
+  --text "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR" \
+  --cribs "21:EASTNORTHEAST,63:BERLINCLOCK" --mode all
 
 # 5. Audit a redacted PDF box width against 165,359 words offline (Zero Vigilante Naming firewall)
 uncover forensics redaction-fit --chars 8 --font-size 12 --tolerance-px 3
@@ -135,18 +146,18 @@ uncover adjudicate publication-gate \
   --report examples/ramanujan_audit/report_excerpt.md
 ```
 
-Need the exact JSON shape for any analytical command? Run `uncover schema <command>` (for example, `uncover schema decipher quagmire-elim` or `uncover schema --all`).
+Need the exact JSON shape for any analytical command? Run `uncover schema <command>` (for example, `uncover schema decipher mitm-hybrid` or `uncover schema --all`).
 
 ---
 
-## What It Covers (5 Stages · Universal Inspector · 6 Lanes · 37 Methods)
+## What It Covers (5 Stages · Universal Inspector · 6 Lanes · 43 Methods)
 
 1. **Stage 1 — Custody, Quarantine & Universal Artifact Inspection (`M15`):**
    - `uncover ingest` hashes any file or directory with `std.crypto.sha256`, logs W3C PROV-O lineage across 7 canonical source types, and collapses duplicate mirrors under one `physical_collection_id`.
    - `uncover inspect` performs zero-dependency native Blood forensic inspection of **PDFs** (incremental `%%EOF` edits, `/CreationDate` vs. `/ModDate` mismatches, `std.compress.deflate.inflate_zlib` FlateDecode text extraction, black-box redaction-layer overlap), **Office/EPUB** (pure-Blood ZIP walker using `inflate_raw`: DOCX tracked `<w:del>`/`<w:ins>` & comments, XLSX `hidden`/`veryHidden` sheets, PPTX speaker notes), **ZIP** (zip-bomb & path-traversal checks), **SQLite** (header & `-wal`/`-shm` checks), **EML** (SPF/DKIM/DMARC & `From`/`Return-Path` spoofing checks), **HTML/HAR**, and **images/binaries** (magic mismatch & JPEG `FFD9`/PNG `IEND` trailing EOF payloads).
 2. **Stage 2 — Offline Feasibility Gate & Cipher Fingerprinting (`M06`–`M09`, `M14`, `M23`–`M24`):** Mandatory hard stop for short ciphers and unknown scripts (`STOP_BELOW_UNICITY`, `STOP_NON_LINGUISTIC_SIGNAL`, Gelb Types `0–III`, Vinča `0.58%` non-linguistic control anchor), decompressing the bundled 165,359-word public-domain ENABLE1 dictionary natively in Blood, paired with automated cipher-family classification (`decipher classify`) and Kasiski/Friedman/Lorenz delta period finding (`decipher kasiski`).
 3. **Stage 3 — Six Domain Analysis Lanes:**
-   - **Lane A · Decipherment & Historical Cryptanalysis (`M01`–`M05`, `M10`–`M13`, `M17`, `M23`–`M35`):** Lexicon grounding (`>=50%`), `[UNDECIPHERED]` hybrid parsing, textual & visual fragment joins, Inca Khipu / Proto-Elamite sum auditing, exact integer Maya/astronomical calendars, cipher fingerprinting (`classify`), Kasiski/Friedman/Lorenz delta period finding (`kasiski`), multi-language polyalphabetic key recovery + 165k `--dict` sweep (`poly-solve`), exact arbitrary-`26!` union-find crib eliminator (`quagmire-elim`), indicator-invariant `d=0..25` CTAK/PTAK scanner (`autokey-scan`), 2-adic modular tower + frozen-crib blind holdout (`modular-tower`), universal crib-dragger & Bombe loop finder (`crib-drag`), VENONA multi-message in-depth key-reuse attack (`depth-attack`), Rail Fence/Columnar/K3 Matrix/Z340 homophonic diagonal scanner (`transpose-scan`), tokenized multi-language (`en/de/fr/la`) homophonic/nomenclator SA (`homophonic-solve`), Beale #2 book/running-key/Polybius/ADFGVX/VIC (`book-scan`), authentic 3-rotor Enigma I/M3 (`enigma-scan`), 2D grid / orientation-Markov anomalies, word-initialism Bayes factors, and automated 7-family M10 positive-control certification (`m10-control`).
+   - **Lane A · Decipherment & Historical Cryptanalysis (`M01`–`M05`, `M10`–`M13`, `M17`, `M23`–`M35`, `M38`–`M43`):** Lexicon grounding (`>=50%`), `[UNDECIPHERED]` hybrid parsing, textual & visual fragment joins, Inca Khipu / Proto-Elamite sum auditing, exact integer Maya/astronomical calendars, cipher fingerprinting (`classify`), Kasiski/Friedman/Lorenz delta period finding (`kasiski`), multi-language polyalphabetic key recovery + 165k `--dict` sweep (`poly-solve`), exact arbitrary-`26!` union-find crib eliminator (`quagmire-elim`), indicator-invariant `d=0..25` CTAK/PTAK scanner (`autokey-scan`), 2-adic modular tower + frozen-crib blind holdout (`modular-tower`), universal crib-dragger & Bombe loop finder (`crib-drag`), VENONA multi-message in-depth key-reuse attack (`depth-attack`), Rail Fence/Columnar/K3 Matrix/Z340 homophonic diagonal scanner (`transpose-scan`), tokenized multi-language (`en/de/fr/la`) homophonic/nomenclator SA (`homophonic-solve`), Beale #2 book/running-key/Polybius/ADFGVX/VIC (`book-scan`), authentic 3-rotor Enigma I/M3 (`enigma-scan`), **null-shift & 26-trigger interrupted keys (`null-shift`)**, **progressive keys & Phillips 8-square (`progressive-scan`)**, **MITM 2-system peeler + exact semi-arbitrary `26!` Q4 (`mitm-hybrid`)**, **CBC/LCG/integrated wheels/double autokey (`stream-scan`)**, **Slidefair/Seriated Playfair/Portax/Conjugated & `2×13` Bifid (`fractionate-scan`)**, **Wheatstone/M-209/M-94/Non-Reflecting Rotors/Chaocipher (`machine-scan`)**, 2D grid / orientation-Markov anomalies, word-initialism Bayes factors, and automated **13-family M10 positive-control certification (`m10-control`)**.
    - **Lane B · Entity Linkage & Bi-Temporal Graphs (`M22`):** Phonetic Soundex + Levenshtein linkage, bi-temporal knowledge graphs (`valid_from`/`valid_to` + `ingested_at`), chronological `temporal-components`, and span-grounded contradiction detection.
    - **Lane C · Forensics, Redactions, Shredded Strips, Collation & Media Physics (`M18`, `M36`–`M37`):** Redaction box proportional/monospace width auditing with hard multiplicity firewall (`forensics redaction-fit`), shredded vertical-strip reassembly (`forensics strip-reassemble`), document collation with negative controls (`forensics collate`), tabular CSV/TSV forensic profiler (`forensics csv-profile`), open-set stylometry (`<2,000`-word floor warning), Benford's Law firewall (`N>=50`, span `>=1.5` dex), MAP clusters, Rossmo CGT, Brandes centrality, video gravity/dual-drop kinematics, NOAA solar-shadow chronolocation, manuscript material dating, image audit.
    - **Lane D · Scientific Archive Mining (`M20`):** Sentinel/`EARTH-CALIB`/chip-gap rejection, `>=30` matched control positions, bidirectional peer census + proper-motion filter, dense period sweep, Planck blackbody energy balance.

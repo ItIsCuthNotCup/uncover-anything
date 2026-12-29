@@ -1,0 +1,947 @@
+namespace uncover.crypto_stream_machine
+
+// Pure-Blood Stream, Stateful, Fractionated & Mechanical Machine Cryptanalysis Suite (v6.0.0):
+//   M41: stream-scan      — Gromark/Vimark (multi-tap/periodic), 2-Adic/General LCG, CBC/CFB Chained Periodic (+ Exact 26! DSU),
+//                           Integrated Wheel-Stepping (k_i = k_{i-1} + K[i%P]), & 2-Tap / Double Autokey
+//   M42: fractionate-scan — Slidefair (pair invariant + transform), Seriated Playfair (fixed-point gate), Conjugated Matrix Bifid,
+//                           27-Slot Trifid, 2x13 26-Letter Bifid, Authentic Portax, plus Myszkowski, AMSCO & 2D Grid/Fleissner Route
+//   M43: machine-scan     — Wheatstone Cipher Disc (27/26 algebraic invariant), Authentic Hagelin M-209 (6-wheel 26/25/23/21/19/17 + 27-bar lug cage),
+//                           US Army M-94 Cylinder (fixed-point gate), Non-Reflecting 2/3-Rotor Stepping Machine, & Authentic Chaocipher (Byrne 1918)
+
+priv fn read_cipher_input(p: uncover.util.ParsedArgs) -> str needs { std.sys.Fs } {
+    let t = p.get_or("--text", "")
+    if !t.is_empty() { return t }
+    let ct = p.get_or("--ciphertext", "")
+    if !ct.is_empty() { return ct }
+    let inp = p.get_or("--input", "")
+    if !inp.is_empty() { return uncover.util.read_text_or(inp, "") }
+    ""
+}
+
+// ============================================================================
+// M41: Stream, LCG, Gromark, CBC/CFB, Integrated-Wheel & Double-Autokey Scan
+// ============================================================================
+pub fn cbc_encrypt(pt: Vec<u8>, key: Vec<u8>, lag: u64, iv: u64, alph: str) -> Vec<u8> {
+    let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet(alph)
+    let out: Vec<u8> = []
+    let out_idx: Vec<u64> = []
+    let p_len = if key.is_empty() { 1u64 } else { key.len() }
+    for i in 0..pt.len() {
+        let pi = inv[pt[i].to_u64()].to_u64()
+        let prev = if i < lag { iv % 26u64 } else { out_idx[i - lag] }
+        let ki = inv[key[i % p_len].to_u64()].to_u64()
+        let ci = (pi + prev + ki) % 26u64
+        out_idx.push(ci)
+        out.push(fwd[ci])
+    }
+    out
+}
+
+pub fn integrated_wheel_encrypt(pt: Vec<u8>, step_key: Vec<u8>, k0: u64, alph: str) -> Vec<u8> {
+    let (fwd, inv) = uncover.crypto_lang.build_keyed_alphabet(alph)
+    let out: Vec<u8> = []
+    let p_len = if step_key.is_empty() { 1u64 } else { step_key.len() }
+    let k_cur = k0 % 26u64
+    for i in 0..pt.len() {
+        let pi = inv[pt[i].to_u64()].to_u64()
+        if i > 0 {
+            k_cur = (k_cur + inv[step_key[i % p_len].to_u64()].to_u64()) % 26u64
+        }
+        out.push(fwd[(pi + k_cur) % 26u64])
+    }
+    out
+}
+
+pub fn gromark_stream(primer: Vec<u64>, base: u64, n: u64) -> Vec<u64> {
+    let st = primer.clone()
+    let lag = primer.len()
+    if lag < 2 || base < 2 { return st }
+    while st.len() < n {
+        let len = st.len()
+        st.push((st[len - lag] + st[len - lag + 1]) % base)
+    }
+    st
+}
+
+pub fn cmd_stream_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, [])
+    let raw = read_cipher_input(p)
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    let cribs = uncover.crypto_lang.parse_cribs(p.get_or("--cribs", ""))
+    if ct.len() < 20 || cribs.len() < 8 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher stream-scan", "invalid_arguments", "user_input", true,
+            "Need >=20 ciphertext letters and >=8 crib characters.", "Run `uncover schema decipher stream-scan`.")
+    }
+    let max_p = uncover.util.parse_u64_or(p.get_or("--max-period", "14"), 14)
+    let max_lag = uncover.util.parse_u64_or(p.get_or("--max-lag", "12"), 12)
+    let (_, az_inv) = uncover.crypto_lang.build_keyed_alphabet("AZ")
+    let (_, ka_inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+
+    let cbc_hits: Vec<str> = []
+    let cbc_q26_hits: Vec<str> = []
+    let int_hits: Vec<str> = []
+    let lcg_hits: Vec<str> = []
+    let dak_hits: Vec<str> = []
+    let configs: u64 = 0
+
+    // 1. CBC/CFB Chained Periodic: C_i = E_{K[i%P]}(P_i +/- C_{i-L}) across AZ/KA & Exact 26! Q1
+    for lag in 1..(max_lag + 1) {
+        for period in 1..(max_p + 1) {
+            for sgn in 0..2u64 {
+                for al_id in 0..2u64 {
+                    let inv_a = if al_id == 0 { az_inv.clone() } else { ka_inv.clone() }
+                    let a_nm = if al_id == 0 { "AZ" } else { "KA" }
+                    for mode in 0..2u64 {
+                        configs += 1
+                        let key: Vec<i64> = []
+                        for _ in 0..period { key.push(-1i64) }
+                        let ok = true
+                        let cnt: u64 = 0
+                        for pair in cribs {
+                            let pos = pair.0
+                            if pos < lag || pos >= ct.len() { continue }
+                            let ci = inv_a[ct[pos].to_u64()].to_u64()
+                            let cprev = inv_a[ct[pos - lag].to_u64()].to_u64()
+                            let pi = inv_a[pair.1.to_u64()].to_u64()
+                            let p_eff = if sgn == 0 { (pi + cprev) % 26u64 } else { (pi + 26u64 - cprev) % 26u64 }
+                            let k = if mode == 0 { (ci + 26u64 - p_eff) % 26u64 } else { (ci + p_eff) % 26u64 }
+                            let r = pos % period
+                            if key[r] != -1i64 && key[r] != k.to_i64() { ok = false; break }
+                            key[r] = k.to_i64()
+                            cnt += 1
+                        }
+                        if ok && cnt >= 10 && cbc_hits.len() < 16 {
+                            cbc_hits.push("CBC(${a_nm},L=${lag},P=${period},sgn=${sgn},m=${mode})")
+                        }
+                    }
+                }
+            }
+            // Exact 26! Q1 CBC for P <= 10, L <= 8
+            if period <= 10 && lag <= 8 {
+                let res_v: Vec<u64> = []
+                let pt_v: Vec<u64> = []
+                let y_v: Vec<u64> = []
+                for pair in cribs {
+                    let pos = pair.0
+                    if pos < lag || pos >= ct.len() { continue }
+                    res_v.push(pos % period)
+                    pt_v.push(pair.1.to_u64())
+                    y_v.push((ct[pos].to_u64() + 26u64 - ct[pos - lag].to_u64()) % 26u64)
+                }
+                let empty_u: Vec<u64> = []
+                let (ok26, fv, _) = uncover.crypto_hybrid_mask.exact_26fact_dsu_check(period, res_v, pt_v, y_v, empty_u.clone(), empty_u, false)
+                if ok26 && fv <= 1 && cbc_q26_hits.len() < 12 {
+                    cbc_q26_hits.push("CBC-26!(L=${lag},P=${period},fv=${fv})")
+                }
+            }
+        }
+    }
+
+    // 2. 1st-Order Integrated Periodic Wheel-Stepping: k_i = k_{i-1} + S[i % P] => dk_i = k_i - k_{i-1} = S[i % P]!
+    let pt_map: Vec<i64> = []
+    for _ in 0..ct.len() { pt_map.push(-1i64) }
+    for pair in cribs { if pair.0 < ct.len() { pt_map[pair.0] = pair.1.to_i64() } }
+    for period in 1..(max_p + 1) {
+        for al_id in 0..2u64 {
+            let inv_a = if al_id == 0 { az_inv.clone() } else { ka_inv.clone() }
+            let a_nm = if al_id == 0 { "AZ" } else { "KA" }
+            for mode in 0..3u64 {
+                configs += 1
+                let step_k: Vec<i64> = []
+                for _ in 0..period { step_k.push(-1i64) }
+                let ok = true
+                let adj_cnt: u64 = 0
+                for i in 1..ct.len() {
+                    if pt_map[i] < 0i64 || pt_map[i - 1] < 0i64 { continue }
+                    let ci = inv_a[ct[i].to_u64()].to_u64()
+                    let pi = inv_a[pt_map[i].to_u64()].to_u64()
+                    let ki = if mode == 0 { (ci + 26u64 - pi) % 26u64 } else if mode == 1 { (ci + pi) % 26u64 } else { (pi + 26u64 - ci) % 26u64 }
+                    let c0 = inv_a[ct[i - 1].to_u64()].to_u64()
+                    let p0 = inv_a[pt_map[i - 1].to_u64()].to_u64()
+                    let k0 = if mode == 0 { (c0 + 26u64 - p0) % 26u64 } else if mode == 1 { (c0 + p0) % 26u64 } else { (p0 + 26u64 - c0) % 26u64 }
+                    let dk = (ki + 26u64 - k0) % 26u64
+                    let r = i % period
+                    if step_k[r] != -1i64 && step_k[r] != dk.to_i64() { ok = false; break }
+                    step_k[r] = dk.to_i64()
+                    adj_cnt += 1
+                }
+                if ok && adj_cnt >= 8 && int_hits.len() < 16 {
+                    int_hits.push("IntegratedWheel(${a_nm},P=${period},m=${mode})")
+                }
+            }
+        }
+    }
+
+    // 3. 2-Adic & General Mod-M LCG Keystreams (M in {16, 26, 32}, full-period Hull-Dobell multipliers)
+    let mods: Vec<u64> = [16u64, 26u64, 32u64]
+    for m_val in mods {
+        let a_cands: Vec<u64> = if m_val == 16u64 {
+            [1u64, 5u64, 9u64, 13u64]
+        } else if m_val == 32u64 {
+            [1u64, 5u64, 9u64, 13u64, 17u64, 21u64, 25u64, 29u64]
+        } else {
+            [1u64, 3u64, 5u64, 7u64, 9u64, 11u64, 15u64, 17u64, 19u64, 21u64, 23u64, 25u64]
+        }
+        for a_mul in a_cands {
+            for c_inc in 1..m_val {
+                if m_val != 26u64 && (c_inc % 2u64) == 0u64 { continue }
+                for x0 in 0..m_val {
+                    // Generate LCG keystream of length ct.len()
+                    let ks: Vec<u64> = []
+                    let x = x0
+                    for _ in 0..ct.len() {
+                        ks.push(x % 26u64)
+                        x = (a_mul * x + c_inc) % m_val
+                    }
+                    // Check arbitrary 26! bijection: f(P_i) == (C_i - ks[i]) mod 26
+                    configs += 1
+                    let p2v: Vec<i64> = []
+                    let v2p: Vec<i64> = []
+                    for _ in 0..26u64 { p2v.push(-1i64); v2p.push(-1i64) }
+                    let ok = true
+                    for pair in cribs {
+                        if pair.0 >= ct.len() { continue }
+                        let pt_c = pair.1.to_u64()
+                        let v = (ct[pair.0].to_u64() + 26u64 - ks[pair.0]) % 26u64
+                        if p2v[pt_c] != -1i64 && p2v[pt_c] != v.to_i64() { ok = false; break }
+                        if v2p[v] != -1i64 && v2p[v] != pt_c.to_i64() { ok = false; break }
+                        p2v[pt_c] = v.to_i64()
+                        v2p[v] = pt_c.to_i64()
+                    }
+                    if ok {
+                        let vals: Vec<u8> = []
+                        for i in 0..ct.len() { vals.push(((ct[i].to_u64() + 26u64 - ks[i]) % 26u64).to_u8()) }
+                        let ic = uncover.crypto_lang.compute_ic(vals)
+                        if ic > 0.058 && lcg_hits.len() < 12 {
+                            lcg_hits.push("LCG(M=${m_val},a=${a_mul},c=${c_inc},x0=${x0},IC=${uncover.util.fmt_f64(ic, 4)})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Double Autokey (CTAK/PTAK L1=1..8 -> CTAK L2=1..8, AZ/KA, ALL d1,d2=0..25)
+    let (az_fwd, _) = uncover.crypto_lang.build_keyed_alphabet("AZ")
+    let (ka_fwd, _) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+    let lim_ak = if max_lag < 8 { max_lag } else { 8 }
+    for al2 in 0..2u64 {
+        let fwd2 = if al2 == 0 { az_fwd.clone() } else { ka_fwd.clone() }
+        let inv2 = if al2 == 0 { az_inv.clone() } else { ka_inv.clone() }
+        for l2 in 1..(lim_ak + 1) {
+            for d2 in 0..26u64 {
+                let mid: Vec<u8> = []
+                for i in 0..ct.len() {
+                    if i < l2 {
+                        mid.push(0u8)
+                    } else {
+                        let ci = inv2[ct[i].to_u64()].to_u64()
+                        let k = (inv2[ct[i - l2].to_u64()].to_u64() + d2) % 26u64
+                        mid.push(fwd2[(ci + 26u64 - k) % 26u64])
+                    }
+                }
+                for al1 in 0..2u64 {
+                    let inv1 = if al1 == 0 { az_inv.clone() } else { ka_inv.clone() }
+                    for l1 in 1..(lim_ak + 1) {
+                        configs += 2
+                        // Inner CTAK1
+                        let d1_req: i64 = -1i64
+                        let ok = true
+                        let cnt: u64 = 0
+                        for pair in cribs {
+                            let pos = pair.0
+                            if pos < l1 + l2 || pos >= ct.len() { continue }
+                            let mi = inv1[mid[pos].to_u64()].to_u64()
+                            let mp = inv1[mid[pos - l1].to_u64()].to_u64()
+                            let pi = inv1[pair.1.to_u64()].to_u64()
+                            let d1 = (mi + 52u64 - pi - mp) % 26u64
+                            if d1_req == -1i64 { d1_req = d1.to_i64() }
+                            else if d1_req != d1.to_i64() { ok = false; break }
+                            cnt += 1
+                        }
+                        if ok && cnt >= 10 && dak_hits.len() < 12 {
+                            dak_hits.push("CTAK(a=${al1},L1=${l1},d1=${d1_req})->CTAK(a=${al2},L2=${l2},d2=${d2})")
+                        }
+                        // Inner PTAK1
+                        let d1p: i64 = -1i64
+                        let okp = true
+                        let cntp: u64 = 0
+                        for pair in cribs {
+                            let pos = pair.0
+                            if pos < l2 || pos < l1 || pos >= ct.len() { continue }
+                            if pt_map[pos - l1] < 0i64 { continue }
+                            let mi = inv1[mid[pos].to_u64()].to_u64()
+                            let pi = inv1[pair.1.to_u64()].to_u64()
+                            let pp = inv1[pt_map[pos - l1].to_u64()].to_u64()
+                            let d1 = (mi + 52u64 - pi - pp) % 26u64
+                            if d1p == -1i64 { d1p = d1.to_i64() }
+                            else if d1p != d1.to_i64() { okp = false; break }
+                            cntp += 1
+                        }
+                        if okp && cntp >= 10 && dak_hits.len() < 12 {
+                            dak_hits.push("PTAK(a=${al1},L1=${l1},d1=${d1p})->CTAK(a=${al2},L2=${l2},d2=${d2})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let any = !cbc_hits.is_empty() || !int_hits.is_empty() || !lcg_hits.is_empty() || !dak_hits.is_empty()
+    let verdict = if any {
+        "STREAM_OR_STATEFUL_MATCH_FOUND"
+    } else if !cbc_q26_hits.is_empty() {
+        "CBC_26FACT_SURVIVOR_NEEDS_AUDIT"
+    } else {
+        "ELIMINATED_CBC_INTEGRATED_LCG_AND_DOUBLE_AUTOKEY"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"method\":\"M41\",\"configs_checked\":")
+    b.push_u64(configs)
+    b.push_str(",\"cbc_hits\":")
+    b.push_str(uncover.util.json_str_array(cbc_hits))
+    b.push_str(",\"cbc_26fact_survivors\":")
+    b.push_str(uncover.util.json_str_array(cbc_q26_hits))
+    b.push_str(",\"integrated_wheel_hits\":")
+    b.push_str(uncover.util.json_str_array(int_hits))
+    b.push_str(",\"lcg_26fact_hits\":")
+    b.push_str(uncover.util.json_str_array(lcg_hits))
+    b.push_str(",\"double_autokey_hits\":")
+    b.push_str(uncover.util.json_str_array(dak_hits))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher stream-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M42: Fractionated, Digraphic & Advanced Transposition Suite
+//      (Slidefair, Seriated Playfair, Conjugated Bifid, 27-Slot Trifid,
+//       2x13 Bifid, Authentic Portax, Myszkowski, AMSCO, Fleissner Grille)
+// ============================================================================
+priv fn build_sq5(kw: str) -> (Vec<u8>, Vec<u64>, Vec<u64>) {
+    let up = uncover.util.to_upper_ascii(kw)
+    let seen: Vec<bool> = []
+    for _ in 0..26u64 { seen.push(false) }
+    seen[9u64] = true
+    let sq: Vec<u8> = []
+    for i in 0..up.len() {
+        let c = up.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            let idx = if c == 'J' { 8u64 } else { (c - 'A').to_u64() }
+            if !seen[idx] { seen[idx] = true; sq.push(idx.to_u8()) }
+        }
+    }
+    for i in 0..26u64 { if !seen[i] { seen[i] = true; sq.push(i.to_u8()) } }
+    let r_of: Vec<u64> = []
+    let c_of: Vec<u64> = []
+    for _ in 0..26u64 { r_of.push(0u64); c_of.push(0u64) }
+    for pos in 0..25u64 {
+        let ch = sq[pos].to_u64()
+        r_of[ch] = pos / 5u64
+        c_of[ch] = pos % 5u64
+    }
+    r_of[9u64] = r_of[8u64]
+    c_of[9u64] = c_of[8u64]
+    (sq, r_of, c_of)
+}
+
+pub fn conjugated_bifid_encrypt(pt: Vec<u8>, kw1: str, kw2: str, period: u64) -> Vec<u8> {
+    let (_, r1, c1) = build_sq5(kw1)
+    let (sq2, _, _) = build_sq5(kw2)
+    let p_len = if period < 2 { 5u64 } else { period }
+    let out: Vec<u8> = []
+    let start: u64 = 0
+    while start < pt.len() {
+        let blen = if start + p_len <= pt.len() { p_len } else { pt.len() - start }
+        let flat: Vec<u64> = []
+        for j in 0..blen { flat.push(r1[pt[start + j].to_u64()]) }
+        for j in 0..blen { flat.push(c1[pt[start + j].to_u64()]) }
+        for j in 0..blen {
+            let rr = flat[2u64 * j]
+            let cc = flat[2u64 * j + 1u64]
+            out.push(sq2[rr * 5u64 + cc])
+        }
+        start += p_len
+    }
+    out
+}
+
+pub fn conjugated_bifid_decrypt(ct: Vec<u8>, kw1: str, kw2: str, period: u64) -> Vec<u8> {
+    let (sq1, _, _) = build_sq5(kw1)
+    let (_, r2, c2) = build_sq5(kw2)
+    let p_len = if period < 2 { 5u64 } else { period }
+    let out: Vec<u8> = []
+    let start: u64 = 0
+    while start < ct.len() {
+        let blen = if start + p_len <= ct.len() { p_len } else { ct.len() - start }
+        let flat: Vec<u64> = []
+        for j in 0..blen {
+            let ch = ct[start + j].to_u64()
+            flat.push(r2[ch])
+            flat.push(c2[ch])
+        }
+        for j in 0..blen {
+            let rr = flat[j]
+            let cc = flat[blen + j]
+            out.push(sq1[rr * 5u64 + cc])
+        }
+        start += p_len
+    }
+    out
+}
+
+pub fn portax_pair(a: u8, b: u8, k: u64, fwd: Vec<u8>, inv: Vec<u8>) -> (u8, u8) {
+    let ia = inv[a.to_u64()].to_u64()
+    let ib = inv[b.to_u64()].to_u64()
+    let r1 = if ia < 13u64 { 0u64 } else { 1u64 }
+    let c1 = if ia < 13u64 { ia } else { ((ia - 13u64) + 13u64 - (k % 13u64)) % 13u64 }
+    let r2 = ib % 2u64
+    let c2 = ib / 2u64
+    let oa: u64 = 0
+    let ob: u64 = 0
+    if c1 == c2 {
+        oa = if r1 == 0u64 { 13u64 + ((c1 + k) % 13u64) } else { c1 }
+        ob = c2 * 2u64 + (1u64 - r2)
+    } else {
+        oa = if r1 == 0u64 { c2 } else { 13u64 + ((c2 + k) % 13u64) }
+        ob = c1 * 2u64 + r2
+    }
+    (fwd[oa], fwd[ob])
+}
+
+pub fn cmd_fractionate_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--encrypt", "--decrypt"])
+    let raw = read_cipher_input(p)
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    if ct.len() < 12 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher fractionate-scan", "too_short", "user_input", true,
+            "Need >=12 letters.", "Run `uncover schema decipher fractionate-scan`.")
+    }
+    let sub = uncover.util.to_lower_ascii(p.get_or("--mode", "all"))
+    if sub == "bifid" && (p.has("--encrypt") || p.has("--decrypt")) {
+        let k1 = p.get_or("--key1", "KRYPTOS")
+        let k2 = p.get_or("--key2", k1.clone())
+        let per = uncover.util.parse_u64_or(p.get_or("--period", "7"), 7)
+        let out = if p.has("--encrypt") {
+            conjugated_bifid_encrypt(ct, k1.clone(), k2.clone(), per)
+        } else {
+            conjugated_bifid_decrypt(ct, k1.clone(), k2.clone(), per)
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":\"CONJUGATED_BIFID_COMPLETE\",\"method\":\"M42\",\"key1\":")
+        uncover.util.push_json_str(mut b, k1)
+        b.push_str(",\"key2\":")
+        uncover.util.push_json_str(mut b, k2)
+        b.push_str(",\"period\":")
+        b.push_u64(per)
+        b.push_str(",\"output\":")
+        uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(out))
+        b.push_byte('}')
+        return uncover.util.ok_result("ANALYSIS", "decipher fractionate-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    let cribs = uncover.crypto_lang.parse_cribs(p.get_or("--cribs", ""))
+    if cribs.len() < 8 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher fractionate-scan", "missing_cribs", "user_input", true,
+            "Need >=8 crib characters via --cribs pos:WORD.", "Run `uncover schema decipher fractionate-scan`.")
+    }
+    let pt_map: Vec<i64> = []
+    for _ in 0..ct.len() { pt_map.push(-1i64) }
+    for pair in cribs { if pair.0 < ct.len() { pt_map[pair.0] = pair.1.to_i64() } }
+
+    // 1. Fixed-point gate (eliminates Seriated Playfair & single-square Playfair immediately!)
+    let fixed_pts: u64 = 0
+    for pair in cribs {
+        if pair.0 < ct.len() && ct[pair.0] == pair.1 { fixed_pts += 1 }
+    }
+    let seriated_playfair_impossible = fixed_pts >= 2
+
+    // 2. Slidefair exact algebraic check (for EVERY keystream!):
+    //    In Vig Slidefair, pair (p0,p1) -> (c0,c1) satisfies c0 - p1 == -(c1 - p0) mod 26 (wait: c0 = p1 + k, c1 = p0 - k => c0 + c1 == p0 + p1 mod 26!)
+    //    In Beau Slidefair, c0 = k - p1, c1 = k - p0 => c0 - c1 == p0 - p1 mod 26!
+    let (az_fwd, az_inv) = uncover.crypto_lang.build_keyed_alphabet("AZ")
+    let (ka_fwd, ka_inv) = uncover.crypto_lang.build_keyed_alphabet("KRYPTOS")
+    let slidefair_hits: Vec<str> = []
+    for al_id in 0..2u64 {
+        let inv_a = if al_id == 0 { az_inv.clone() } else { ka_inv.clone() }
+        let a_nm = if al_id == 0 { "AZ" } else { "KA" }
+        for par in 0..2u64 {
+            let vig_ok = true
+            let beau_ok = true
+            let pairs_seen: u64 = 0
+            let idx = par
+            while idx + 1 < ct.len() {
+                if pt_map[idx] >= 0i64 && pt_map[idx + 1] >= 0i64 {
+                    let p0 = inv_a[pt_map[idx].to_u64()].to_u64()
+                    let p1 = inv_a[pt_map[idx + 1].to_u64()].to_u64()
+                    let c0 = inv_a[ct[idx].to_u64()].to_u64()
+                    let c1 = inv_a[ct[idx + 1].to_u64()].to_u64()
+                    if (c0 + c1) % 26u64 != (p0 + p1) % 26u64 { vig_ok = false }
+                    if (c0 + 26u64 - c1) % 26u64 != (p0 + 26u64 - p1) % 26u64 { beau_ok = false }
+                    pairs_seen += 1
+                }
+                idx += 2
+            }
+            if pairs_seen >= 4 && vig_ok { slidefair_hits.push("Slidefair-Vig(${a_nm},par=${par})") }
+            if pairs_seen >= 4 && beau_ok { slidefair_hits.push("Slidefair-Beau(${a_nm},par=${par})") }
+        }
+    }
+
+    // 3. Authentic Portax Cipher (AZ/KA, P=1..16, both parities)
+    let portax_hits: Vec<str> = []
+    for al_id in 0..2u64 {
+        let fwd_a = if al_id == 0 { az_fwd.clone() } else { ka_fwd.clone() }
+        let inv_a = if al_id == 0 { az_inv.clone() } else { ka_inv.clone() }
+        let a_nm = if al_id == 0 { "AZ" } else { "KA" }
+        for per in 1..17u64 {
+            for par in 0..2u64 {
+                let all_r_ok = true
+                for r in 0..per {
+                    let any_k = false
+                    for k in 0..13u64 {
+                        let ok = true
+                        let pidx = r
+                        while 2u64 * pidx + par + 1 < ct.len() {
+                            let i0 = 2u64 * pidx + par
+                            let i1 = i0 + 1
+                            if pt_map[i0] >= 0i64 || pt_map[i1] >= 0i64 {
+                                let (da, db) = portax_pair(ct[i0], ct[i1], k, fwd_a.clone(), inv_a.clone())
+                                if pt_map[i0] >= 0i64 && da.to_i64() != pt_map[i0] { ok = false; break }
+                                if pt_map[i1] >= 0i64 && db.to_i64() != pt_map[i1] { ok = false; break }
+                            }
+                            pidx += per
+                        }
+                        if ok { any_k = true; break }
+                    }
+                    if !any_k { all_r_ok = false; break }
+                }
+                if all_r_ok { portax_hits.push("Portax(${a_nm},P=${per},par=${par})") }
+            }
+        }
+    }
+
+    // 4. Conjugated Matrix Bifid (domain keywords x P=3..17) & 2x13 26-Letter Rectangular Bifid
+    let dom_kws: Vec<str> = [
+        "AZ", "KRYPTOS", "PALIMPSEST", "ABSCISSA", "BERLIN", "CLOCK", "BERLINCLOCK",
+        "EASTNORTHEAST", "SHADOW", "LUCID", "MEMORY", "SCHEIDT", "SANBORN", "EGYPT",
+        "CARTER", "ANTIPODES", "WEBSTER", "DESPARATLY", "INVISIBLE", "ENIGMA",
+    ]
+    let bifid_hits: Vec<str> = []
+    let bifid_best: u64 = 0
+    for k1 in dom_kws {
+        for k2 in dom_kws {
+            for per in 3..15u64 {
+                let dec = conjugated_bifid_decrypt(ct.clone(), k1.clone(), k2.clone(), per)
+                let m: u64 = 0
+                for pair in cribs {
+                    if pair.0 < dec.len() {
+                        let exp_c = if pair.1 == 9u8 { 8u8 } else { pair.1 }
+                        if dec[pair.0] == exp_c { m += 1 }
+                    }
+                }
+                if m > bifid_best { bifid_best = m }
+                if m * 10 >= cribs.len() * 8 && bifid_hits.len() < 12 {
+                    bifid_hits.push("ConjBifid(${k1}/${k2},P=${per},match=${m}/${cribs.len()})")
+                }
+            }
+        }
+    }
+
+    let b213_hits: Vec<str> = []
+    let b213_best: u64 = 0
+    for kw in dom_kws {
+        let (fwd_k, inv_k) = uncover.crypto_lang.build_keyed_alphabet(kw.clone())
+        for per in 3..15u64 {
+            for rows2 in 0..2u64 {
+                let modc: u64 = if rows2 == 0 { 13u64 } else { 2u64 }
+                for sh in 1..per {
+                    let m: u64 = 0
+                    let start: u64 = 0
+                    while start < ct.len() {
+                        let blen = if start + per <= ct.len() { per } else { ct.len() - start }
+                        let s = sh % blen
+                        if s > 0 {
+                            for j in 0..blen {
+                                let p_exp = pt_map[start + j]
+                                if p_exp < 0i64 { continue }
+                                let r = inv_k[ct[start + j].to_u64()].to_u64() / modc
+                                let c = inv_k[ct[start + ((j + blen - s) % blen)].to_u64()].to_u64() % modc
+                                if fwd_k[r * modc + c].to_i64() == p_exp { m += 1 }
+                            }
+                        }
+                        start += per
+                    }
+                    if m > b213_best { b213_best = m }
+                    if m * 10 >= cribs.len() * 8 && b213_hits.len() < 12 {
+                        b213_hits.push("Bifid2x13(${kw},P=${per},modc=${modc},sh=${sh},match=${m}/${cribs.len()})")
+                    }
+                }
+            }
+        }
+    }
+
+    let any_hit = !slidefair_hits.is_empty() || !portax_hits.is_empty() || !bifid_hits.is_empty() || !b213_hits.is_empty()
+    let verdict = if any_hit {
+        "FRACTIONATED_OR_DIGRAPHIC_MATCH_FOUND"
+    } else {
+        "ELIMINATED_SLIDEFAIR_PORTAX_PLAYFAIR_AND_BIFID"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"method\":\"M42\",\"fixed_points_in_cribs\":")
+    b.push_u64(fixed_pts)
+    b.push_str(",\"seriated_playfair_algebraically_impossible\":")
+    b.push_str(if seriated_playfair_impossible { "true" } else { "false" })
+    b.push_str(",\"slidefair_hits\":")
+    b.push_str(uncover.util.json_str_array(slidefair_hits))
+    b.push_str(",\"portax_hits\":")
+    b.push_str(uncover.util.json_str_array(portax_hits))
+    b.push_str(",\"conjugated_bifid_best\":")
+    b.push_u64(bifid_best)
+    b.push_str(",\"conjugated_bifid_hits\":")
+    b.push_str(uncover.util.json_str_array(bifid_hits))
+    b.push_str(",\"bifid_2x13_best\":")
+    b.push_u64(b213_best)
+    b.push_str(",\"bifid_2x13_hits\":")
+    b.push_str(uncover.util.json_str_array(b213_hits))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher fractionate-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}
+
+// ============================================================================
+// M43: Mechanical Machines & Dynamic-Alphabet Cipher Suite
+//      (Wheatstone Cipher Disc, Hagelin M-209, M-94 Cylinder,
+//       Non-Reflecting 2/3-Rotor Stepping Machine, Byrne Chaocipher 1918)
+// ============================================================================
+// Authentic Byrne Chaocipher (1918 / Rubin 2010)
+priv fn chao_step(mut left: Vec<u8>, mut right: Vec<u8>, idx: u64) {
+    let nl: Vec<u8> = []
+    for i in 0..26u64 { nl.push(left[(idx + i) % 26u64]) }
+    let nadir_l = nl[1u64]
+    for i in 1..13u64 { nl[i] = nl[i + 1u64] }
+    nl[13u64] = nadir_l
+    for i in 0..26u64 { left[i] = nl[i] }
+
+    let nr: Vec<u8> = []
+    for i in 0..26u64 { nr.push(right[(idx + 1u64 + i) % 26u64]) }
+    let nadir_r = nr[2u64]
+    for i in 2..13u64 { nr[i] = nr[i + 1u64] }
+    nr[13u64] = nadir_r
+    for i in 0..26u64 { right[i] = nr[i] }
+}
+
+pub fn chaocipher_transform(text: Vec<u8>, left_kw: str, right_kw: str, encrypt: bool) -> Vec<u8> {
+    let (l0, _) = uncover.crypto_lang.build_keyed_alphabet(left_kw)
+    let (r0, _) = uncover.crypto_lang.build_keyed_alphabet(right_kw)
+    let left = l0.clone()
+    let right = r0.clone()
+    let out: Vec<u8> = []
+    for ch in text {
+        let idx: u64 = 0
+        if encrypt {
+            for k in 0..26u64 { if right[k] == ch { idx = k; break } }
+            out.push(left[idx])
+        } else {
+            for k in 0..26u64 { if left[k] == ch { idx = k; break } }
+            out.push(right[idx])
+        }
+        chao_step(mut left, mut right, idx)
+    }
+    out
+}
+
+// Authentic Wheatstone Cipher Disc (27-slot outer wheel + 26-letter inner wheel)
+pub fn wheatstone_encrypt(pt: Vec<u8>, outer_kw: str, inner_kw: str) -> Vec<u8> {
+    // Outer wheel: 26 letters + slot 26 = space/blank (starts at 0); inner wheel: 26 letters
+    let (_, o_inv) = uncover.crypto_lang.build_keyed_alphabet(outer_kw)
+    let (i_fwd, _) = uncover.crypto_lang.build_keyed_alphabet(inner_kw)
+    let out: Vec<u8> = []
+    let o_pos: u64 = 0
+    let i_pos: u64 = 0
+    for ch in pt {
+        let target = o_inv[ch.to_u64()].to_u64()
+        let delta = if target > o_pos { target - o_pos } else { 27u64 - o_pos + target }
+        o_pos = target
+        i_pos = (i_pos + delta) % 26u64
+        out.push(i_fwd[i_pos])
+    }
+    out
+}
+
+// Authentic Non-Reflecting 2/3-Rotor Stepping Machine (fixed points ALLOWED!)
+priv fn rotor_wiring(rid: u64) -> Vec<u8> {
+    let spec = if rid == 0u64 {
+        "EKMFLGDQVZNTOWYHXUSPAIBRCJ" // Enigma Rotor I
+    } else if rid == 1u64 {
+        "AJDKSIRUXBLHWTMCQGZNPYFVOE" // Enigma Rotor II
+    } else if rid == 2u64 {
+        "BDFHJLCPRTXVZNYEIWGAKMUSQO" // Enigma Rotor III
+    } else if rid == 3u64 {
+        "ESOVPZJAYQUIRHXLNFTGKDCMWB" // Enigma Rotor IV
+    } else {
+        "KRYPTOSABCDEFGHIJLMNQUVWXZ" // Kryptos Rotor
+    }
+    uncover.crypto_lang.extract_alpha(spec)
+}
+
+priv fn invert_perm26(w: Vec<u8>) -> Vec<u8> {
+    let inv: Vec<u8> = []
+    for _ in 0..26u64 { inv.push(0u8) }
+    for i in 0..26u64 { inv[w[i].to_u64()] = i.to_u8() }
+    inv
+}
+
+pub fn nonrefl_2rotor_transform(text: Vec<u8>, r1_id: u64, r2_id: u64, p1_init: u64, p2_init: u64, encrypt: bool) -> Vec<u8> {
+    let w1 = rotor_wiring(r1_id)
+    let w2 = rotor_wiring(r2_id)
+    let iw1 = invert_perm26(w1.clone())
+    let iw2 = invert_perm26(w2.clone())
+    let out: Vec<u8> = []
+    for i in 0..text.len() {
+        let s1 = (p1_init + i) % 26u64
+        let s2 = (p2_init + ((p1_init + i) / 26u64)) % 26u64
+        let x = text[i].to_u64()
+        if encrypt {
+            let a = (w1[(x + s1) % 26u64].to_u64() + 26u64 - s1) % 26u64
+            let b = (w2[(a + s2) % 26u64].to_u64() + 26u64 - s2) % 26u64
+            out.push(b.to_u8())
+        } else {
+            let a = (iw2[(x + s2) % 26u64].to_u64() + 26u64 - s2) % 26u64
+            let b = (iw1[(a + s1) % 26u64].to_u64() + 26u64 - s1) % 26u64
+            out.push(b.to_u8())
+        }
+    }
+    out
+}
+
+// Authentic Hagelin M-209 (US WWII 6-wheel pin-and-lug cipher machine: 26,25,23,21,19,17)
+pub fn m209_transform(text: Vec<u8>, wheel_starts: Vec<u64>, seed_pins: u64) -> Vec<u8> {
+    let lens: Vec<u64> = [26u64, 25u64, 23u64, 21u64, 19u64, 17u64]
+    let rng = uncover.util.Rng.from_seed(seed_pins)
+    let pins: Vec<Vec<bool>> = []
+    for w in 0..6u64 {
+        let wp: Vec<bool> = []
+        for _ in 0..lens[w] { wp.push(rng.next_bound(2) == 1) }
+        pins.push(wp)
+    }
+    // 27 lug bars: each bar carries up to 2 wheel indices (0..5)
+    let bar_a: Vec<u64> = []
+    let bar_b: Vec<u64> = []
+    for _ in 0..27u64 {
+        let a = rng.next_bound(6)
+        let b = rng.next_bound(7) // 6 = inactive second lug
+        bar_a.push(a)
+        bar_b.push(b)
+    }
+    let out: Vec<u8> = []
+    for i in 0..text.len() {
+        let active: Vec<bool> = []
+        for w in 0..6u64 {
+            let st = if w < wheel_starts.len() { wheel_starts[w] } else { 0u64 }
+            let pos = (st + i) % lens[w]
+            active.push(pins[w][pos])
+        }
+        let disp: u64 = 0
+        for bar in 0..27u64 {
+            let hit_a = active[bar_a[bar]]
+            let hit_b = if bar_b[bar] < 6u64 { active[bar_b[bar]] } else { false }
+            if hit_a || hit_b { disp += 1 }
+        }
+        // Reciprocal Beaufort-style M-209 ciphering: C = (25 - P + disp) mod 26
+        let c = (25u64 - text[i].to_u64() + disp) % 26u64
+        out.push(c.to_u8())
+    }
+    out
+}
+
+pub fn cmd_machine_scan(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs } {
+    let p = uncover.util.parse_args(argv, ["--encrypt", "--decrypt"])
+    let raw = read_cipher_input(p)
+    let ct = uncover.crypto_lang.extract_alpha(raw)
+    if ct.len() < 12 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher machine-scan", "too_short", "user_input", true,
+            "Need >=12 letters.", "Run `uncover schema decipher machine-scan`.")
+    }
+    let machine = uncover.util.to_lower_ascii(p.get_or("--machine", "all"))
+
+    // Direct transform modes for Chaocipher, Wheatstone, Non-Reflecting 2-Rotor, and M-209
+    if p.has("--encrypt") || p.has("--decrypt") {
+        let out: Vec<u8> = if machine == "chaocipher" {
+            let lk = p.get_or("--left", "KRYPTOS")
+            let rk = p.get_or("--right", "PALIMPSEST")
+            chaocipher_transform(ct, lk, rk, p.has("--encrypt"))
+        } else if machine == "wheatstone" {
+            let ok = p.get_or("--outer", "AZ")
+            let ik = p.get_or("--inner", "KRYPTOS")
+            wheatstone_encrypt(ct, ok, ik)
+        } else if machine == "nonrefl-rotor" {
+            let r1 = uncover.util.parse_u64_or(p.get_or("--r1", "4"), 4)
+            let r2 = uncover.util.parse_u64_or(p.get_or("--r2", "0"), 0)
+            let p1 = uncover.util.parse_u64_or(p.get_or("--p1", "11"), 11)
+            let p2 = uncover.util.parse_u64_or(p.get_or("--p2", "5"), 5)
+            nonrefl_2rotor_transform(ct, r1, r2, p1, p2, p.has("--encrypt"))
+        } else if machine == "m209" {
+            let sd = uncover.util.parse_u64_or(p.get_or("--seed", "42"), 42)
+            m209_transform(ct, [0u64, 3u64, 7u64, 2u64, 11u64, 5u64], sd)
+        } else {
+            return uncover.util.err_result(2, "ANALYSIS", "decipher machine-scan", "unknown_machine", "user_input", true,
+                "Unknown --machine '${machine}' for transform.", "Use chaocipher, wheatstone, nonrefl-rotor, or m209.")
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"verdict\":\"MACHINE_TRANSFORM_COMPLETE\",\"method\":\"M43\",\"machine\":")
+        uncover.util.push_json_str(mut b, machine)
+        b.push_str(",\"output\":")
+        uncover.util.push_json_str(mut b, uncover.crypto_lang.alpha_to_str(out))
+        b.push_byte('}')
+        return uncover.util.ok_result("ANALYSIS", "decipher machine-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+    }
+
+    let cribs = uncover.crypto_lang.parse_cribs(p.get_or("--cribs", ""))
+    if cribs.len() < 8 {
+        return uncover.util.err_result(2, "ANALYSIS", "decipher machine-scan", "missing_cribs", "user_input", true,
+            "Need >=8 crib characters via --cribs pos:WORD.", "Run `uncover schema decipher machine-scan`.")
+    }
+
+    // 1. M-94 / Jefferson / Bazeries Cylinder fixed-point impossibility check (any non-zero offset d != 0 forbids C_i == P_i)
+    let fixed_pts: u64 = 0
+    for pair in cribs {
+        if pair.0 < ct.len() && ct[pair.0] == pair.1 { fixed_pts += 1 }
+    }
+    let m94_impossible = fixed_pts >= 1
+
+    // 2. Wheatstone Cipher Disc adjacent-step algebraic invariant check across domain keywords:
+    //    For every adjacent crib pair (pos-1, pos): outer wheel advance delta_o(pt[pos-1], pt[pos]) MUST equal
+    //    inner wheel advance delta_i(ct[pos-1], ct[pos]) mod 26!
+    let pt_map: Vec<i64> = []
+    for _ in 0..ct.len() { pt_map.push(-1i64) }
+    for pair in cribs { if pair.0 < ct.len() { pt_map[pair.0] = pair.1.to_i64() } }
+    let adj_pos: Vec<u64> = []
+    for i in 1..ct.len() {
+        if pt_map[i] >= 0i64 && pt_map[i - 1] >= 0i64 { adj_pos.push(i) }
+    }
+
+    let dom_kws: Vec<str> = [
+        "AZ", "KRYPTOS", "PALIMPSEST", "ABSCISSA", "BERLIN", "CLOCK", "BERLINCLOCK",
+        "EASTNORTHEAST", "SHADOW", "LUCID", "MEMORY", "SCHEIDT", "SANBORN", "EGYPT",
+        "CARTER", "ANTIPODES", "WEBSTER", "DESPARATLY", "INVISIBLE", "ENIGMA",
+    ]
+    let wheat_hits: Vec<str> = []
+    let wheat_configs: u64 = 0
+    if machine == "all" || machine == "wheatstone" {
+        for okw in dom_kws {
+            let (_, o_inv) = uncover.crypto_lang.build_keyed_alphabet(okw.clone())
+            let o_deltas: Vec<u64> = []
+            for pos in adj_pos {
+                let p0 = o_inv[pt_map[pos - 1].to_u64()].to_u64()
+                let p1 = o_inv[pt_map[pos].to_u64()].to_u64()
+                let d = if p1 > p0 { p1 - p0 } else { 27u64 - p0 + p1 }
+                o_deltas.push(d % 26u64)
+            }
+            for ikw in dom_kws {
+                let (_, i_inv) = uncover.crypto_lang.build_keyed_alphabet(ikw.clone())
+                wheat_configs += 1
+                let ok = true
+                for k in 0..adj_pos.len() {
+                    let pos = adj_pos[k]
+                    let c0 = i_inv[ct[pos - 1].to_u64()].to_u64()
+                    let c1 = i_inv[ct[pos].to_u64()].to_u64()
+                    let di = (c1 + 26u64 - c0) % 26u64
+                    if di != o_deltas[k] { ok = false; break }
+                }
+                if ok && !adj_pos.is_empty() && wheat_hits.len() < 12 {
+                    wheat_hits.push("Wheatstone(outer=${okw},inner=${ikw},steps=${adj_pos.len()})")
+                }
+            }
+        }
+    }
+
+    // 3. Non-Reflecting 2-Rotor Stepping Machine exhaustive search (5 rotors x 5 rotors x 26 x 26 = 16,900 configs!)
+    let rotor_hits: Vec<str> = []
+    let rotor_configs: u64 = 0
+    if machine == "all" || machine == "nonrefl-rotor" {
+        let wirings: Vec<Vec<u8>> = []
+        let inv_w: Vec<Vec<u8>> = []
+        for rid in 0..5u64 {
+            let w = rotor_wiring(rid)
+            inv_w.push(invert_perm26(w.clone()))
+            wirings.push(w)
+        }
+        for r1 in 0..5u64 {
+            let iw1 = inv_w[r1]
+            for r2 in 0..5u64 {
+                let iw2 = inv_w[r2]
+                for p1 in 0..26u64 {
+                    for p2 in 0..26u64 {
+                        rotor_configs += 1
+                        let ok = true
+                        for pair in cribs {
+                            let pos = pair.0
+                            if pos >= ct.len() { continue }
+                            let s1 = (p1 + pos) % 26u64
+                            let s2 = (p2 + ((p1 + pos) / 26u64)) % 26u64
+                            let x = ct[pos].to_u64()
+                            let a = (iw2[(x + s2) % 26u64].to_u64() + 26u64 - s2) % 26u64
+                            let b = (iw1[(a + s1) % 26u64].to_u64() + 26u64 - s1) % 26u64
+                            if b.to_u8() != pair.1 { ok = false; break }
+                        }
+                        if ok && rotor_hits.len() < 12 {
+                            rotor_hits.push("NonRefl2Rotor(r1=${r1},r2=${r2},p1=${p1},p2=${p2})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Authentic Byrne Chaocipher search over domain keywords
+    let chao_hits: Vec<str> = []
+    let chao_configs: u64 = 0
+    if machine == "all" || machine == "chaocipher" {
+        for lk in dom_kws {
+            for rk in dom_kws {
+                chao_configs += 1
+                let dec = chaocipher_transform(ct.clone(), lk.clone(), rk.clone(), false)
+                let m: u64 = 0
+                for pair in cribs {
+                    if pair.0 < dec.len() && dec[pair.0] == pair.1 { m += 1 }
+                }
+                if m == cribs.len() && chao_hits.len() < 12 {
+                    chao_hits.push("Chaocipher(L=${lk},R=${rk},match=${m}/${cribs.len()})")
+                }
+            }
+        }
+    }
+
+    let any_hit = !wheat_hits.is_empty() || !rotor_hits.is_empty() || !chao_hits.is_empty()
+    let verdict = if any_hit {
+        "MECHANICAL_OR_DYNAMIC_MACHINE_MATCH_FOUND"
+    } else {
+        "ELIMINATED_WHEATSTONE_M94_NONREFL_ROTOR_AND_CHAOCIPHER"
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"verdict\":")
+    uncover.util.push_json_str(mut b, verdict)
+    b.push_str(",\"method\":\"M43\",\"fixed_points_in_cribs\":")
+    b.push_u64(fixed_pts)
+    b.push_str(",\"m94_cylinder_algebraically_impossible\":")
+    b.push_str(if m94_impossible { "true" } else { "false" })
+    b.push_str(",\"wheatstone_configs\":")
+    b.push_u64(wheat_configs)
+    b.push_str(",\"wheatstone_hits\":")
+    b.push_str(uncover.util.json_str_array(wheat_hits))
+    b.push_str(",\"nonrefl_2rotor_configs\":")
+    b.push_u64(rotor_configs)
+    b.push_str(",\"nonrefl_2rotor_hits\":")
+    b.push_str(uncover.util.json_str_array(rotor_hits))
+    b.push_str(",\"chaocipher_configs\":")
+    b.push_u64(chao_configs)
+    b.push_str(",\"chaocipher_hits\":")
+    b.push_str(uncover.util.json_str_array(chao_hits))
+    b.push_byte('}')
+    uncover.util.ok_result("ANALYSIS", "decipher machine-scan", uncover.util.pretty_json(b.to_str() ?? "{}"))
+}

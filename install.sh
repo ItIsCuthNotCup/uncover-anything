@@ -15,7 +15,7 @@ usage() {
   cat <<'EOF'
 Usage: ./install.sh [options]
 
-Builds the pure-Blood `uncover` native binary (v5.0.0) and installs both the
+Builds the pure-Blood `uncover` native binary (v6.0.0) and installs both the
 binary + bundled 165k wordlist and the uncover-anything Agent Skill.
 
 Options:

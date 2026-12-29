@@ -193,9 +193,63 @@ pub fn all_schemas() -> Vec<SchemaEntry> {
         common_mistake: "Always run `decipher crib-drag` first to eliminate fixed-point (C_i == P_i) offsets.",
     })
     s.push(SchemaEntry {
+        key: "decipher null-shift",
+        command: "uncover decipher null-shift --input <file> | --text <str> --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" [--max-nulls 29] [--max-period 15] [--trigger ALL|W]",
+        description: "Arbitrary inter-crib null-insertion masking & 26-trigger interrupted-key (3 reset styles x segment-progressive) eliminator/solver with exact 26! DSU checks (M38).",
+        required_flags: "--input or --text, --cribs",
+        input_schema: "Alphabetic ciphertext plus 0-based crib positions spanning two or more crib blocks.",
+        minimal_example: "uncover decipher null-shift --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --max-nulls 29",
+        common_mistake: "Provide cribs across at least two blocks so inter-crib null shift d2 is algebraically constrained.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher progressive-scan",
+        command: "uncover decipher progressive-scan --input <file> | --text <str> [--cribs \"pos:WORD\"] [--max-period 16] [--max-block 24] [--mode all|phillips] [--encrypt|--decrypt --key KW]",
+        description: "Progressive-key polyalphabetic (AZ/KA + exact 26! Q1 DSU) and authentic Phillips 8-square 5x5 Polybius engine with 26-letter exclusion gate (M39).",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext plus --cribs (or --mode phillips --encrypt/--decrypt).",
+        minimal_example: "uncover decipher progressive-scan --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\"",
+        common_mistake: "If ciphertext has 26/26 distinct letters, pure 5x5 Phillips is algebraically impossible without an escape rule.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher mitm-hybrid",
+        command: "uncover decipher mitm-hybrid --input <file> | --text <str> --cribs \"pos:WORD\" [--mode all|double-poly|hill|ctak|quagmire4] [--keywords K1,K2] [--dict] [--max-period 14]",
+        description: "Meet-in-the-middle 2-system compound cipher peeler (M40): peels Layer-2 keywords against non-commutative KA<->AZ arbitrary P=2..14, exact Hill/Affine-Hill 2x2, indicator-invariant CTAK, and exact semi-arbitrary 26! Quagmire IV.",
+        required_flags: "--input or --text, --cribs",
+        input_schema: "Alphabetic ciphertext and 0-based cribs.",
+        minimal_example: "uncover decipher mitm-hybrid --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --mode all",
+        common_mistake: "Pass --dict --max-keywords 5000 to sweep thousands of dictionary Layer-2 keywords automatically.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher stream-scan",
+        command: "uncover decipher stream-scan --input <file> | --text <str> --cribs \"pos:WORD\" [--max-period 14] [--max-lag 12]",
+        description: "Stateful stream, CBC/CFB chained periodic (+ exact 26! DSU), 1st-order integrated periodic wheel-stepping, 2-adic/general mod-M LCG (arbitrary 26!), and double autokey (CTAK/PTAK->CTAK) eliminator/solver (M41).",
+        required_flags: "--input or --text, --cribs",
+        input_schema: "Alphabetic ciphertext and 0-based cribs.",
+        minimal_example: "uncover decipher stream-scan --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\"",
+        common_mistake: "For Gromark/LCG checks, verify matched M10 control IC > 0.060 on synthetic English first.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher fractionate-scan",
+        command: "uncover decipher fractionate-scan --input <file> | --text <str> [--cribs \"pos:WORD\"] [--mode all|bifid] [--encrypt|--decrypt --key1 K1 --key2 K2 --period 7]",
+        description: "Digraphic & fractionated cipher suite (M42): Slidefair exact pair invariant, Seriated Playfair fixed-point gate, authentic Portax, Conjugated Matrix Bifid (S1!=S2), and 26-letter 2x13 rectangular Bifid.",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext plus --cribs (or --mode bifid --encrypt/--decrypt).",
+        minimal_example: "uncover decipher fractionate-scan --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\"",
+        common_mistake: "Fixed points (C_i == P_i) immediately rule out single-square Seriated Playfair.",
+    })
+    s.push(SchemaEntry {
+        key: "decipher machine-scan",
+        command: "uncover decipher machine-scan --input <file> | --text <str> [--cribs \"pos:WORD\"] [--machine all|wheatstone|nonrefl-rotor|chaocipher|m209] [--encrypt|--decrypt]",
+        description: "Mechanical & dynamic-alphabet cipher machine suite (M43): Wheatstone Cipher Disc (27/26 invariant), authentic Hagelin M-209 (6-wheel + 27-bar lug cage), US Army M-94 cylinder fixed-point gate, non-reflecting 2-rotor stepping machine, and Byrne Chaocipher (1918).",
+        required_flags: "--input or --text",
+        input_schema: "Alphabetic ciphertext plus --cribs (or --machine X --encrypt/--decrypt).",
+        minimal_example: "uncover decipher machine-scan --text \"OBKRUOXO...\" --cribs \"21:EASTNORTHEAST,63:BERLINCLOCK\" --machine all",
+        common_mistake: "Non-reflecting rotors allow fixed points (C_i == P_i), unlike reflector Enigma or M-94 (d!=0).",
+    })
+    s.push(SchemaEntry {
         key: "decipher m10-control",
-        command: "uncover decipher m10-control [--family all|mono|vigenere|beaufort|quagmire3|ctak|columnar|k3-matrix|depth] [--length 180] [--seed 42]",
-        description: "Automated matched M10 positive-control benchmark harness (M34): encrypts embedded prose across cipher families, cracks each blind, and certifies exact recovery before trusting negative results.",
+        command: "uncover decipher m10-control [--family all|mono|vigenere|beaufort|quagmire3|ctak|columnar|k3-matrix|depth|null-shift|progressive|mitm|stream|fractionate|machine] [--length 180] [--seed 42]",
+        description: "Automated matched M10 positive-control benchmark harness (M34): encrypts embedded prose across 13 cipher families (v5+v6), cracks/detects each blind, and certifies exact recovery before trusting negative results.",
         required_flags: "none",
         input_schema: "Zero-input self-contained synthetic benchmark.",
         minimal_example: "uncover decipher m10-control --family all --length 180 --seed 42",

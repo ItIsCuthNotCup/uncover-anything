@@ -1,7 +1,7 @@
 {
   "name": "uncover-anything",
-  "version": "5.0.0",
-  "description": "Evidence-first investigation, universal artifact inspection, historical cryptanalysis (Kryptos/Enigma/Z340/nomenclators/book ciphers), redaction & shredded-strip forensics, scientific archive mining, and formal math verification using a zero-MCP, single-binary pure Blood CLI.",
+  "version": "6.0.0",
+  "description": "Evidence-first investigation, universal artifact inspection, historical/hybrid/MITM/stateful/machine cryptanalysis (Kryptos/Enigma/M-209/Chaocipher/Wheatstone/Z340/nomenclators/book ciphers), redaction & shredded-strip forensics, scientific archive mining, and formal math verification using a zero-MCP, single-binary pure Blood CLI.",
   "author": {
     "name": "Jacob Cuthbertson",
     "url": "https://github.com/ItIsCuthNotCup"

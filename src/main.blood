@@ -32,7 +32,8 @@ fn usage_text() -> str {
     b.push_str("                      algebraic-crib | geometry-anomalies | initialism-bayes | calibrated-solve |\n")
     b.push_str("                      classify | kasiski | poly-solve | quagmire-elim | autokey-scan | modular-tower |\n")
     b.push_str("                      crib-drag | depth-attack | transpose-scan | homophonic-solve | book-scan |\n")
-    b.push_str("                      enigma-scan | m10-control\n")
+    b.push_str("                      enigma-scan | null-shift | progressive-scan | mitm-hybrid | stream-scan |\n")
+    b.push_str("                      fractionate-scan | machine-scan | m10-control\n")
     b.push_str("  graph               link | ingest | query-as-of | temporal-components | detect-contradictions\n")
     b.push_str("  forensics           collate | csv-profile | benford | stylometry-attribute | stylometry-rolling |\n")
     b.push_str("                      map-cluster | rossmo-cgt | graph-centrality | video-gravity | video-dual-drop |\n")
@@ -281,6 +282,15 @@ pub fn run_selftest(argv: Vec<str>) -> uncover.util.CmdResult needs { std.sys.Fs
     let crypto_v5_ok = mt_r.exit_code == 0 && mt_r.json.contains("\"best_2adic_slope_b\": 7")
         && qe_r.exit_code == 0 && qe_r.json.contains("EXACT_ALGEBRAIC_ELIMINATION_COMPLETE")
     checks.push(("v5_crypto_k4_tower_and_26fact_elim", crypto_v5_ok, "K4 (C+7i) mod 2^k tower + exact 26! Quagmire I proof"))
+
+    // 10. v6.0 Hybrid/Masked/MITM/Stream/Fractionated/Machine check (M38-M43)
+    let k4_v6 = "OBKRUOXOGHULBSOLIFBBWFLRVQQPRNGKSSOTWTQSJQSSEKZZWATJKLUDIAWINFBNYPVTTMZFPKWGDKZXTJCDIGKUHUAUEKCAR"
+    let c_v6 = "21:EASTNORTHEAST,63:BERLINCLOCK"
+    let ns_r = uncover.crypto_hybrid_mask.cmd_null_shift(["--text", k4_v6.clone(), "--cribs", c_v6.clone(), "--max-nulls", "8", "--max-period", "10", "--trigger", "W"])
+    let mc_r = uncover.crypto_stream_machine.cmd_machine_scan(["--text", k4_v6, "--cribs", c_v6, "--machine", "wheatstone"])
+    let crypto_v6_ok = ns_r.exit_code == 0 && ns_r.json.contains("ELIMINATED_NULL_MASKING_AND_INTERRUPTED_KEYS")
+        && mc_r.exit_code == 0 && mc_r.json.contains("\"m94_cylinder_algebraically_impossible\": true")
+    checks.push(("v6_hybrid_mask_and_machine_suite", crypto_v6_ok, "M38 null-shift/interrupted + M43 Wheatstone/M-94 verified"))
 
     let all_pass = true
     let passed_n: u64 = 0
